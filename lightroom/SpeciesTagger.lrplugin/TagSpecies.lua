@@ -211,17 +211,6 @@ local function deleteTree(path)
 	end
 end
 
--- What species_tagger.py writes for one photo into the run's output folder.
-local function outputFiles(workDir, photoPath)
-	local outDir = LrPathUtils.child(workDir, 'output')
-	local stem = LrPathUtils.removeExtension(LrPathUtils.leafName(photoPath))
-	local files = {}
-	for _, suffix in ipairs { '_crop.jpg', '_af.jpg', '_frame.jpg', '.json' } do
-		files[#files + 1] = LrPathUtils.child(outDir, stem .. suffix)
-	end
-	return files
-end
-
 -- A fresh folder for this run under %TEMP%\AISpeciesTagger (run-YYYYMMDD-HHMMSS), so runs never
 -- share a log or result file, and a console left open on an old log can't block a new run.
 -- Older run folders beyond the latest few are removed; one still open in a console is skipped.
@@ -603,11 +592,8 @@ local function tagSpecies(context)
 		end
 	end
 
-	local options = askOptions(context, prefs, #candidates, skippedText)
-	if not options then
-		return
-	end
-
+	-- Set before the options dialog, so a second click while it's open sees this run. The cleanup
+	-- handler clears it on every exit, including Cancel in the dialog.
 	local runId = LrDate.currentTime()
 	prefs.runStartedAt = runId
 	context:addCleanupHandler(function()
@@ -615,6 +601,11 @@ local function tagSpecies(context)
 			prefs.runStartedAt = nil
 		end
 	end)
+
+	local options = askOptions(context, prefs, #candidates, skippedText)
+	if not options then
+		return
+	end
 
 	local stats = { high = 0, medium = 0, low = 0, none = 0, skippedTagged = 0, missing = 0,
 		reused = 0, notStarted = 0, failed = {}, canceled = false }
@@ -716,7 +707,9 @@ local function tagSpecies(context)
 								tostring(r.common_name), tostring(r.scientific_name), tonumber(r.confidence) or 0))
 						end
 						pending[#pending + 1] = { photo = c.photo, path = c.path, record = record,
-							files = not record.reused and outputFiles(workDir, c.path) or nil }
+							-- The script lists the files it wrote for this photo (names are made
+							-- unique when two photos share a file name).
+							files = not record.reused and type(record.files) == 'table' and record.files or nil }
 					elseif c then
 						logger:warn(fileName(c.path) .. ': ' .. tostring(err))
 						stats.failed[#stats.failed + 1] = fileName(c.path) .. ": " .. tostring(err)

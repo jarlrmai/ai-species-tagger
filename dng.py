@@ -161,9 +161,14 @@ def read_dng(path: str | Path) -> cr3.CR3Data:
 
         af = None
         if T_DNG_PRIVATE in ifd0 and (make or "").lower().startswith("canon"):
-            notes = _maker_notes_as_tiff(t.value_bytes(ifd0[T_DNG_PRIVATE]))
-            if notes:
-                af = cr3._parse_afinfo2(notes)
+            # Maker notes a converter kept may be cut short or laid out differently; then do
+            # without AF points (centre crop) rather than fail the photo.
+            try:
+                notes = _maker_notes_as_tiff(t.value_bytes(ifd0[T_DNG_PRIVATE]))
+                if notes:
+                    af = cr3._parse_afinfo2(notes)
+            except (IndexError, KeyError, ValueError, struct.error):
+                af = None
 
     return cr3.CR3Data(jpeg=jpeg, orientation=orientation, make=make, model=model, af=af,
                        date_taken=date_taken)

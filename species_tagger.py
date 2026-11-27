@@ -271,19 +271,43 @@ def gemini_client():
     return genai.Client(http_options=types.HttpOptions(retry_options=retry, timeout=GEMINI_TIMEOUT_MS))
 
 
+# Models whose quota ran out (429 after the client's retries) earlier in this run. Free-tier
+# quotas are per model, so later photos go straight to the next model instead of waiting out
+# the retries again. A model is still tried if it's the last one left.
+_gemini_exhausted: set[str] = set()
+
+
 def identify_gemini(client, crop_jpeg: bytes, frame_jpeg: bytes, models: list[str], context: str = ""):
-    """Try each model in turn; skip one that is overloaded, timed out or not available."""
+    """Try each model in turn; skip one that is overloaded, timed out, out of quota or not available."""
     from google.genai import errors
     timeouts = _http_timeout_errors()
-    for i, model in enumerate(models):
+    todo = [m for m in models if m not in _gemini_exhausted] or models[-1:]
+    for i, model in enumerate(todo):
         try:
             return _identify_gemini_once(client, crop_jpeg, frame_jpeg, model, context)
         except (errors.APIError, *timeouts) as e:
             timed_out = isinstance(e, timeouts)
-            if not (timed_out or e.code in (404, 500, 502, 503, 504)) or i == len(models) - 1:
+            if not timed_out and e.code == 429:
+                _gemini_exhausted.add(model)
+            if not (timed_out or e.code in (404, 429, 500, 502, 503, 504)) or i == len(todo) - 1:
                 raise
             why = "timed out" if timed_out else f"{e.code} {e.status}"
-            log(f"   {model}: {why}, trying {models[i + 1]}")
+            log(f"   {model}: {why}, trying {todo[i + 1]}")
+
+
+def gemini_error_stops_run(e: Exception) -> bool:
+    """True for a Gemini error every later photo would also get: a bad or unauthorised key, the
+    quota still exhausted after the retries (on the last model), or the model not existing. Other
+    4xx errors (e.g. 400 INVALID_ARGUMENT for one odd image) only fail that photo."""
+    try:
+        from google.genai import errors
+    except ImportError:
+        return False
+    if not isinstance(e, errors.ClientError):
+        return False
+    if e.code in (401, 403, 404, 429):
+        return True
+    return e.code == 400 and "api key" in str(e).lower()
 
 
 def _http_timeout_errors() -> tuple[type[Exception], ...]:
@@ -401,8 +425,13 @@ def heartbeat(label: str, every: float = 10.0):
 
 # ---------------------------------------------------------------- main
 
-def process(path: Path, out_dir: Path, args, client, location: str | None) -> dict:
-    """Crop, identify and (unless --dry-run) write the sidecar. Returns what was found."""
+def process(path: Path, out_dir: Path, args, client, location: str | None,
+            name: str | None = None) -> dict:
+    """Crop, identify and (unless --dry-run) write the sidecar. Returns what was found.
+
+    `name` is the base for this photo's files in out_dir (default: the file name without its
+    extension); it must be unique within the run, since photos run in parallel."""
+    name = name or path.stem
     log(f"\n== {path.name}")
     reader = READERS.get(path.suffix.lower())
     if reader is None:
@@ -420,12 +449,18 @@ def process(path: Path, out_dir: Path, args, client, location: str | None) -> di
         log("   AF: no in-focus point recorded; cropping the centre")
     rect = crop_rect(box, img.width, img.height, args.crop_scale)
     found = {"focus_source": "af-point" if box else "centre", "location": location,
-             "date_taken": data.date_taken, "result": None, "model": None, "tagged_at": None}
+             "date_taken": data.date_taken, "result": None, "model": None, "tagged_at": None,
+             "files": []}   # what this photo wrote to out_dir, so the plugin can clean up exactly
+
+    def out_file(suffix: str) -> Path:
+        p = out_dir / f"{name}{suffix}"
+        found["files"].append(str(p.resolve()))
+        return p
 
     crop = orient(img.crop(rect), data.orientation)
-    crop_path = out_dir / f"{path.stem}_crop.jpg"
+    crop_path = out_file("_crop.jpg")
     crop.save(crop_path, quality=92)
-    save_overlay(img, box, rect, data.orientation, out_dir / f"{path.stem}_af.jpg")
+    save_overlay(img, box, rect, data.orientation, out_file("_af.jpg"))
     log(f"   crop {crop.width}x{crop.height} -> {crop_path}")
 
     if args.no_ai:
@@ -436,7 +471,7 @@ def process(path: Path, out_dir: Path, args, client, location: str | None) -> di
     if context:
         log(f"   context: {context}")
     if args.backend == "claude-cli":
-        frame_path = out_dir / f"{path.stem}_frame.jpg"
+        frame_path = out_file("_frame.jpg")
         small = frame.copy()
         small.thumbnail((MAX_API_EDGE, MAX_API_EDGE), Image.Resampling.LANCZOS)
         small.save(frame_path, quality=90)
@@ -455,7 +490,7 @@ def process(path: Path, out_dir: Path, args, client, location: str | None) -> di
         log(f"   asking Claude ({model}) via the API")
         with heartbeat(f"Claude ({model})"):
             result, served_by = identify(client, to_api_jpeg(crop), to_api_jpeg(frame), model, context)
-    (out_dir / f"{path.stem}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    out_file(".json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     found.update(result=result, model=served_by,
                  tagged_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
@@ -533,10 +568,13 @@ class Runner:
         path = job["path"]
         _tls.prefix = photo_tag(path) if self.workers > 1 else ""
         record = {"ok": False, "id": job["id"], "path": str(path.resolve()), "error": None}
+        exc = None
         try:
-            record.update(process(path, self.args.out, self.args, self.client, job.get("location")))
+            record.update(process(path, self.args.out, self.args, self.client, job.get("location"),
+                                  job.get("name")))
             record["ok"] = True
         except Exception as e:  # keep going through the rest; report each failure
+            exc = e
             record["error"] = f"{type(e).__name__}: {e}"
         # Record first, print second: if stdout is broken (e.g. the log can't be written), the
         # plugin still gets the reason from the result file.
@@ -546,10 +584,9 @@ class Runner:
             log(f"   FAILED: {error}")
             if self.client is not None and error.startswith("AuthenticationError"):
                 self.halt("Set ANTHROPIC_API_KEY (or run `ant auth login`) and try again.")
-            elif self.args.backend == "gemini" and error.startswith("ClientError: 4"):
-                # 400 bad key, 403 no access, 429 quota still exhausted after the retries: the
-                # rest of the run would fail the same way.
-                self.halt("Check GEMINI_API_KEY, or the free-tier quota (it resets daily).")
+            elif self.args.backend == "gemini" and gemini_error_stops_run(exc):
+                # The rest of the run would fail the same way.
+                self.halt("Check GEMINI_API_KEY, the model name, or the free-tier quota (it resets daily).")
         return record
 
     def halt(self, advice: str) -> None:
@@ -572,8 +609,12 @@ class Runner:
             if self.is_high(record) and k + 1 < len(burst):
                 name = record["result"]["common_name"]
                 for other in burst[k + 1:]:
+                    # The ID is shared; the per-photo fields are this frame's own. It was never
+                    # read or cropped, so it has no focus source, date or output files.
                     copy = dict(record, id=other["id"], path=str(other["path"].resolve()), reused=True,
-                                identified_from=f"{job['path'].name} (same burst)")
+                                identified_from=f"{job['path'].name} (same burst)",
+                                location=other.get("location"), focus_source=None,
+                                date_taken=None, files=[])
                     self.emit(other, copy)
                     log(f"\n== {other['path'].name}: {name}, reused from {job['path'].name} (same burst)", "")
                 return
@@ -603,6 +644,27 @@ def load_jobs(path: Path) -> dict:
         job["id"] = str(job["id"])
         job["path"] = Path(job["path"])
     return spec
+
+
+def assign_output_names(jobs: list[dict]) -> None:
+    """Give each job a unique base name for its output files. Photos run in parallel and share
+    the output folder, so two with the same file name (e.g. X.CR3 and X.dng, or Canon's counter
+    wrapping across folders) must not overwrite each other's crops. A name stays the plain file
+    name when it's unique; clashes get the job id in front. Compared case-insensitively, as
+    Windows file names are."""
+    counts: dict[str, int] = {}
+    for job in jobs:
+        counts[job["path"].stem.lower()] = counts.get(job["path"].stem.lower(), 0) + 1
+    used: set[str] = set()
+    for job in jobs:
+        stem = job["path"].stem
+        name = stem if counts[stem.lower()] == 1 else f"{job['id']}_{stem}"
+        n = 2
+        while name.lower() in used or (name != stem and name.lower() in counts):
+            name = f"{job['id']}_{n}_{stem}"
+            n += 1
+        used.add(name.lower())
+        job["name"] = name
 
 
 def make_client(args):
@@ -674,6 +736,7 @@ def main() -> int:
     if not jobs:
         print("No CR3 or DNG files found.")
         return 1
+    assign_output_names(jobs)
     args.out.mkdir(parents=True, exist_ok=True)
     result_dir = Path(spec["results"]) if spec.get("results") else None
     runner = Runner(args, None, max(1, min(args.workers, len(jobs))), result_dir,
