@@ -20,6 +20,7 @@ import argparse
 import base64
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -212,11 +213,21 @@ def identify_cli(claude: str, crop_path: Path, frame_path: Path, model: str, con
         "--allowedTools", "Read",
         "--no-session-persistence",
     ]
+    # Claude Code prefers ANTHROPIC_API_KEY over the signed-in claude.ai login, so with the key set
+    # (e.g. for the api backend) this would bill the key, and fail once it's out of credit. This
+    # backend is meant to use the subscription, so the key is left out.
+    env = {k: v for k, v in os.environ.items() if k not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
     # Run inside the output folder so the Read tool is confined to the two images' folder.
     proc = subprocess.run(cmd, input=prompt, capture_output=True, text=True, encoding="utf-8",
-                          cwd=crop_path.parent, timeout=600)
+                          cwd=crop_path.parent, timeout=600, env=env)
     if proc.returncode != 0:
-        raise RuntimeError(f"claude exited {proc.returncode}: {(proc.stderr or proc.stdout).strip()[:500]}")
+        # The reason is in the JSON result; stderr may hold only an unrelated warning.
+        try:
+            reason = json.loads(proc.stdout).get("result")
+        except (json.JSONDecodeError, AttributeError):
+            reason = None
+        raise RuntimeError(f"claude exited {proc.returncode}: "
+                           f"{(reason or proc.stderr or proc.stdout).strip()[:500]}")
     out = json.loads(proc.stdout)
     if out.get("is_error"):
         raise RuntimeError(f"claude reported an error: {out.get('result')}")

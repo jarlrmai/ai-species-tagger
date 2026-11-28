@@ -25,7 +25,9 @@ local CHECK_KEYWORD = '_check'
 local SUPPORTED = { cr3 = true, dng = true }
 local WRITE_EVERY = 10     -- save to the catalogue after this many photos, so a crash loses little
 local KEEP_RUNS = 5        -- run folders kept in %TEMP%\AISpeciesTagger for looking back at logs
-local RUN_GUARD_HOURS = 3  -- a run marker older than this is assumed stale (Lightroom quit mid-run)
+-- A run refreshes prefs.runAliveAt while it works; one not refreshed for this long has ended
+-- without clearing its marker (Lightroom quit, the plugin was reloaded, the task died).
+local RUN_ALIVE_SECONDS = 180
 
 ---------------------------------------------------------------- helpers
 
@@ -227,29 +229,44 @@ local function deleteTree(path)
 	end
 end
 
+-- Removes run folders beyond the latest KEEP_RUNS (`current` among them), in a background task:
+-- a big run leaves thousands of files, and deleting them used to hold up the next run's start
+-- (and its console) for minutes. On Windows one rmdir per folder is far quicker than deleting
+-- file by file from Lua. Anything in use (a log open in a console) is left for a later run.
+local function pruneOldRuns(base, current)
+	LrTasks.startAsyncTask(function()
+		-- Left at the top level by versions before run folders.
+		for _, name in ipairs { 'output', 'python.log', 'result.json' } do
+			deleteTree(LrPathUtils.child(base, name))
+		end
+		local old = {}
+		for entry in LrFileUtils.directoryEntries(base) do
+			if entry ~= current and string.find(LrPathUtils.leafName(entry), '^run%-') then
+				old[#old + 1] = entry
+			end
+		end
+		table.sort(old)
+		for i = 1, #old - (KEEP_RUNS - 1) do   -- the current run is the other one kept
+			if WIN_ENV then
+				-- Wrapped in quotes for the cmd /c reason given in buildCommand.
+				LrTasks.pcall(LrTasks.execute, '"rmdir /s /q ' .. quoteArg(old[i]) .. '"')
+			else
+				deleteTree(old[i])
+			end
+		end
+	end, 'AISpeciesTagger cleanup')
+end
+
 -- A fresh folder for this run under %TEMP%\AISpeciesTagger (run-YYYYMMDD-HHMMSS), so runs never
 -- share a log or result file, and a console left open on an old log can't block a new run.
--- Older run folders beyond the latest few are removed; one still open in a console is skipped.
+-- Older run folders are then pruned in the background.
 local function newWorkDir()
 	local base = LrPathUtils.child(LrPathUtils.getStandardFilePath('temp'), 'AISpeciesTagger')
 	LrFileUtils.createAllDirectories(base)
-	-- Left at the top level by versions before run folders.
-	for _, name in ipairs { 'output', 'python.log', 'result.json' } do
-		deleteTree(LrPathUtils.child(base, name))
-	end
-	local old = {}
-	for entry in LrFileUtils.directoryEntries(base) do
-		if string.find(LrPathUtils.leafName(entry), '^run%-') then
-			old[#old + 1] = entry
-		end
-	end
-	table.sort(old)
-	for i = 1, #old - (KEEP_RUNS - 1) do   -- room for the new one
-		deleteTree(old[i])
-	end
 	local stamp = LrDate.timeToUserFormat(LrDate.currentTime(), '%Y%m%d-%H%M%S')
 	local dir = LrFileUtils.chooseUniqueFileName(LrPathUtils.child(base, 'run-' .. stamp))
 	LrFileUtils.createAllDirectories(dir)
+	pruneOldRuns(base, dir)
 	return dir
 end
 
@@ -350,6 +367,23 @@ local function confidenceBand(r, prefs)
 	return 'medium'
 end
 
+-- True only for an existing file directly inside `dir` (the run's output folder). The script
+-- reports which files it wrote for each photo; this keeps a wrong path in a result file from
+-- ever deleting anything outside that folder. A path that doesn't match is left alone, and goes
+-- when the run folder is pruned.
+local function isFileIn(path, dir)
+	if type(path) ~= 'string' then
+		return false
+	end
+	local function norm(p)
+		return string.lower((string.gsub(p, '/', '\\')))
+	end
+	local leaf = LrPathUtils.leafName(path)
+	return norm(LrPathUtils.parent(path) or '') == norm(dir)
+		and leaf ~= '' and leaf ~= '.' and leaf ~= '..'
+		and LrFileUtils.exists(path) == 'file'
+end
+
 local function alternativesText(r)
 	local out = {}
 	for _, a in ipairs(r.alternatives or {}) do
@@ -368,7 +402,7 @@ end
 
 -- Prepare everything that needs reads or its own transactions, then apply all items in one
 -- write transaction (one Undo step per batch).
-local function flush(catalog, pending, keywords, prefs, stats)
+local function flush(catalog, pending, keywords, prefs, stats, outDir)
 	if #pending == 0 then
 		return
 	end
@@ -441,7 +475,11 @@ local function flush(catalog, pending, keywords, prefs, stats)
 			-- for a Low-confidence ID someone may want to check.
 			if item.band ~= 'low' then
 				for _, file in ipairs(item.files or {}) do
-					deleteTree(file)
+					if isFileIn(file, outDir) then
+						LrTasks.pcall(LrFileUtils.delete, file)
+					else
+						logger:warn('Not deleting ' .. tostring(file) .. ': not a file in ' .. outDir)
+					end
 				end
 			end
 		end
@@ -620,10 +658,12 @@ local function tagSpecies(context)
 	end
 
 	-- Two runs at once would tag the same photos twice and share the AI quota. The marker is in
-	-- prefs (each menu click loads this file afresh), with a time limit in case Lightroom quit
-	-- mid-run and never cleared it.
+	-- prefs (each menu click loads this file afresh). It only counts while the run keeps
+	-- refreshing runAliveAt, so a run that ended without clearing it doesn't block the next.
+	-- (While a run's options dialog is open it can't be refreshed, but that dialog is modal, so
+	-- no second run can start then.)
 	local now = LrDate.currentTime()
-	if prefs.runStartedAt and now - prefs.runStartedAt < RUN_GUARD_HOURS * 3600 then
+	if prefs.runStartedAt and prefs.runAliveAt and now - prefs.runAliveAt < RUN_ALIVE_SECONDS then
 		local started = LrDate.timeToUserFormat(prefs.runStartedAt, '%H:%M')
 		local answer = LrDialogs.confirm("Another species tagging run is still in progress",
 			"It started at " .. started .. ". Wait for its end-of-run message, or cancel it from the "
@@ -639,11 +679,20 @@ local function tagSpecies(context)
 	-- handler clears it on every exit, including Cancel in the dialog.
 	local runId = LrDate.currentTime()
 	prefs.runStartedAt = runId
+	prefs.runAliveAt = runId
 	context:addCleanupHandler(function()
 		if prefs.runStartedAt == runId then   -- not if a later run took over the marker
 			prefs.runStartedAt = nil
+			prefs.runAliveAt = nil
 		end
 	end)
+	-- Called from the wait loop; writes prefs at most every 10 s.
+	local function stillAlive()
+		local t = LrDate.currentTime()
+		if prefs.runStartedAt == runId and t - (prefs.runAliveAt or 0) >= 10 then
+			prefs.runAliveAt = t
+		end
+	end
 
 	local tagged = 0
 	for _, c in ipairs(candidates) do
@@ -656,6 +705,7 @@ local function tagSpecies(context)
 	if not options then
 		return
 	end
+	stillAlive()   -- the dialog may have been open for a while
 	if options.skipTagged and tagged == #candidates then
 		-- Skipping would leave nothing to do; most likely a re-run was wanted.
 		local answer = LrDialogs.confirm("All the selected photos are already tagged",
@@ -684,19 +734,21 @@ local function tagSpecies(context)
 
 	local workDir = newWorkDir()
 	local logPath = LrPathUtils.child(workDir, 'python.log')
+	local outDir = LrPathUtils.child(workDir, 'output')   -- crops etc.; the only place flush deletes
 
-	local keywords = {}
-	if #work > 0 then
-		keywords.parent = ensureKeyword(catalog, PARENT_KEYWORD, nil, {}, true)
-		keywords.check = ensureKeyword(catalog, CHECK_KEYWORD, keywords.parent, {}, false)
-	end
-
+	-- The console first: making the keywords below needs catalogue write access, which can wait.
 	if options.showConsole and #work > 0 then
 		openConsole(workDir, logPath)
 		-- Runs on every exit from here, including a Lua error, so the console always closes.
 		context:addCleanupHandler(function()
 			endConsole(logPath)
 		end)
+	end
+
+	local keywords = {}
+	if #work > 0 then
+		keywords.parent = ensureKeyword(catalog, PARENT_KEYWORD, nil, {}, true)
+		keywords.check = ensureKeyword(catalog, CHECK_KEYWORD, keywords.parent, {}, false)
 	end
 
 	markBursts(work, prefs, options.reuseBursts)
@@ -729,7 +781,7 @@ local function tagSpecies(context)
 		})
 		jf:close()
 
-		local run = startScript(buildCommand(prefs, jobsPath, LrPathUtils.child(workDir, 'output'), logPath))
+		local run = startScript(buildCommand(prefs, jobsPath, outDir, logPath))
 
 		-- Lightroom's activity area shows a scope's title but not its caption, so the count goes
 		-- in the title, and the scope is replaced whenever the count changes.
@@ -746,11 +798,18 @@ local function tagSpecies(context)
 			progress:setPortionComplete(done, #work)
 		end
 
-		-- Picks up result files the script has written since the last look.
+		-- Picks up result files the script has written since the last look, stopping once
+		-- WRITE_EVERY are waiting to be saved. Returns (found any, stopped with more left).
+		-- Collecting everything at once let a fast run (BioCLIP, burst reuse) outpace the
+		-- catalogue: each save took longer, so the next batch was bigger, until one save of
+		-- ~1,500 photos held Lightroom for minutes.
 		local function collect()
 			local found = false
 			for entry in LrFileUtils.directoryEntries(resultsDir) do
 				local id = string.match(LrPathUtils.leafName(entry), '^(%d+)%.json$')
+				if id and not seen[id] and #pending >= WRITE_EVERY then
+					return found, true
+				end
 				if id and not seen[id] then
 					seen[id] = true
 					found = true
@@ -777,14 +836,15 @@ local function tagSpecies(context)
 					end
 				end
 			end
-			return found
+			return found, false
 		end
 
 		newProgress()
 		while true do
 			-- Read before collecting, so results written just before the script exits are kept.
 			local finished = run.finished
-			local changed = collect()
+			stillAlive()
+			local changed, more = collect()
 			if not stats.canceled and progress:isCanceled() then
 				stats.canceled = true
 				local cf = io.open(cancelPath, 'wb')
@@ -795,15 +855,17 @@ local function tagSpecies(context)
 				changed = true
 			end
 			if #pending >= WRITE_EVERY or (finished and #pending > 0) then
-				flush(catalog, pending, keywords, prefs, stats)
+				flush(catalog, pending, keywords, prefs, stats, outDir)
 			end
-			if finished then
+			if finished and not more then
 				break
 			end
 			if changed then
 				newProgress()
 			end
-			LrTasks.sleep(0.25)
+			if not more then   -- results already waiting: save the next batch straight away
+				LrTasks.sleep(0.25)
+			end
 		end
 		progress:done()
 
@@ -820,7 +882,7 @@ local function tagSpecies(context)
 			end
 		end
 	end
-	flush(catalog, pending, keywords, prefs, stats)
+	flush(catalog, pending, keywords, prefs, stats, outDir)
 
 	if options.showConsole and #work > 0 then
 		endConsole(logPath)   -- now, not after the dialog below is dismissed
