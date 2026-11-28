@@ -86,7 +86,23 @@ local function buildCommand(prefs, jobsPath, outDir, logPath)
 		parts[#parts + 1] = '--model'
 		parts[#parts + 1] = quoteArg(trim(prefs.model))
 	end
-	if prefs.backend == 'claude-cli' and trim(prefs.claudePath) ~= '' then
+	-- The AI that will actually be called: the backend, or BioCLIP's fallback.
+	local ai = prefs.backend
+	if prefs.backend == 'bioclip' then
+		ai = nil
+		if trim(prefs.speciesList or '') ~= '' then
+			parts[#parts + 1] = '--species-list'
+			parts[#parts + 1] = quoteArg(trim(prefs.speciesList))
+		end
+		if Settings.BACKENDS[prefs.fallback or ''] and prefs.fallback ~= 'bioclip' then
+			ai = prefs.fallback
+			parts[#parts + 1] = '--fallback'
+			parts[#parts + 1] = prefs.fallback
+			parts[#parts + 1] = '--fallback-below'
+			parts[#parts + 1] = string.format('%.2f', tonumber(prefs.fallbackBelow) or 0.9)
+		end
+	end
+	if ai == 'claude-cli' and trim(prefs.claudePath) ~= '' then
 		parts[#parts + 1] = '--claude-path'
 		parts[#parts + 1] = quoteArg(trim(prefs.claudePath))
 	end
@@ -437,7 +453,8 @@ end
 
 ---------------------------------------------------------------- dialog
 
-local function askOptions(context, prefs, count, skippedText)
+-- `tagged`: how many of the `count` photos this plugin has tagged before.
+local function askOptions(context, prefs, count, tagged, skippedText)
 	local f = LrView.osFactory()
 	local bind = LrView.bind
 	local props = LrBinding.makePropertyTable(context)
@@ -446,7 +463,10 @@ local function askOptions(context, prefs, count, skippedText)
 	props.skipTagged = prefs.skipTagged ~= false
 	props.reuseBursts = prefs.reuseBursts ~= false
 	props.backend = prefs.backend
+	props.fallback = Settings.BACKENDS[prefs.fallback or ''] and prefs.fallback or ''
+	props.fallbackBelow = tonumber(prefs.fallbackBelow) or 0.9
 	props.showConsole = prefs.showConsole == true
+	local isBioclip = bind { key = 'backend', transform = function(v) return v == 'bioclip' end }
 
 	local contents = f:column {
 		bind_to_object = props,
@@ -459,7 +479,13 @@ local function askOptions(context, prefs, count, skippedText)
 		f:static_text { title = "Where the photos were taken, e.g. \"Costa Rica, Guanacaste\". Helps separate look-alikes." },
 		f:checkbox { title = "Use each photo's own location fields or GPS instead, when it has them",
 			value = bind 'usePhotoLocation' },
-		f:checkbox { title = "Skip photos this plugin has already tagged", value = bind 'skipTagged' },
+		f:checkbox {
+			title = tagged > 0
+				and string.format("Skip the %d photo(s) already tagged (untick to run the AI on them again)", tagged)
+				or "Skip photos this plugin has already tagged (none of these are)",
+			value = bind 'skipTagged',
+			enabled = tagged > 0,
+		},
 		f:checkbox {
 			title = string.format("Bursts: reuse the first High-confidence ID (%.2f+) for frames taken "
 				.. "up to %g s apart", tonumber(prefs.highThreshold) or 0.9, tonumber(prefs.burstGap) or 2),
@@ -471,6 +497,21 @@ local function askOptions(context, prefs, count, skippedText)
 				value = bind 'backend',
 				items = Settings.backendItems(),
 			},
+		},
+		f:row {
+			f:static_text { title = "If BioCLIP isn't sure, ask:", enabled = isBioclip },
+			f:popup_menu { value = bind 'fallback', items = Settings.fallbackItems(), enabled = isBioclip },
+			f:static_text { title = "below", enabled = isBioclip },
+			f:edit_field { value = bind 'fallbackBelow', min = 0, max = 1, precision = 2, width_in_chars = 5,
+				enabled = isBioclip },
+		},
+		f:static_text {
+			title = "BioCLIP only. Photos it scores below this, or can only name to genus or family, go to that AI.\n"
+				.. (trim(prefs.speciesList or '') ~= ''
+					and ("Species list: " .. LrPathUtils.leafName(prefs.speciesList))
+					or "No species list set (Plug-in Manager): BioCLIP may suggest species from other continents."),
+			height_in_lines = 2,
+			enabled = isBioclip,
 		},
 		f:checkbox { title = "Show live console (the script's output, step by step)",
 			value = bind 'showConsole' },
@@ -495,6 +536,8 @@ local function askOptions(context, prefs, count, skippedText)
 	prefs.skipTagged = props.skipTagged
 	prefs.reuseBursts = props.reuseBursts
 	prefs.backend = props.backend
+	prefs.fallback = props.fallback
+	prefs.fallbackBelow = tonumber(props.fallbackBelow) or 0.9
 	prefs.showConsole = props.showConsole
 	return props
 end
@@ -602,9 +645,27 @@ local function tagSpecies(context)
 		end
 	end)
 
-	local options = askOptions(context, prefs, #candidates, skippedText)
+	local tagged = 0
+	for _, c in ipairs(candidates) do
+		if c.photo:getPropertyForPlugin(_PLUGIN, 'taggedAt') then
+			tagged = tagged + 1
+		end
+	end
+
+	local options = askOptions(context, prefs, #candidates, tagged, skippedText)
 	if not options then
 		return
+	end
+	if options.skipTagged and tagged == #candidates then
+		-- Skipping would leave nothing to do; most likely a re-run was wanted.
+		local answer = LrDialogs.confirm("All the selected photos are already tagged",
+			string.format("Run the AI on the %d photo(s) again? Their species keyword and fields are "
+				.. "replaced with the new result.", tagged),
+			"Run again", "Cancel")
+		if answer ~= 'ok' then
+			return
+		end
+		options.skipTagged = false   -- this run only; the remembered setting is unchanged
 	end
 
 	local stats = { high = 0, medium = 0, low = 0, none = 0, skippedTagged = 0, missing = 0,

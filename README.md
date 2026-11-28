@@ -44,6 +44,47 @@ runs in real Lightroom may still turn up rough edges.
      location) to improve its products, and there are per-minute and daily limits. The script
      waits and retries when it hits a per-minute limit, and stops the batch when the daily quota
      runs out.
+   - **BioCLIP 2 on this PC** (experimental; free, no key, nothing leaves the machine): an open
+     model from the Imageomics Institute that scores the photo against ~870k taxa. Install the
+     extras (the first run then downloads ~4 GB to the Hugging Face cache):
+     ```
+     pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+     pip install -r requirements-bioclip.txt
+     ```
+     Leave out the `--index-url` for a PC without an NVIDIA GPU; the CPU is slower but works.
+     A run spends ~10 s loading the model, then well under a second per photo.
+
+     BioCLIP doesn't read the location, so give it a **species list** for the region (Plug-in
+     Manager: Species list, or `--species-list`). Make one per trip from iNaturalist
+     research-grade records, which sends the place name to iNaturalist:
+     ```
+     python make_species_list.py --place "Costa Rica" --taxon Aves -o costa_rica_birds.csv
+     ```
+     On `1J2A2741.CR3`, with no list it said Hoffmann's Woodpecker at only 0.56 (Golden-fronted
+     at 0.38); with the Costa Rica list, Hoffmann's at 0.99.
+
+     How it differs from the AI backends:
+     - Notes list the top scores, with no field marks.
+     - It always names something, even when there's no animal in the photo.
+     - A species that isn't on the list (a vagrant, or one of the few names it can't match to
+       its own taxonomy, which it prints at the start) can't be the answer. The nearest species
+       on the list gets the tag, often with a high score.
+     - Its scores are a classifier's probabilities, not a model's stated confidence. They run
+       high once a list is applied, so the plugin's High and Flag thresholds mean something
+       different from the AI backends.
+     - When no single species reaches 0.5, it tags the genus ("Melanerpes sp.") or the family.
+       Its confidence is then the best species' score, under 0.5, not the genus or family total,
+       so the photo is flagged Low (`_check`), isn't reused across a burst, and goes to the AI
+       fallback if one is set. The notes give the genus or family total.
+
+     **AI fallback** (Plug-in Manager: AI fallback, or `--fallback api|claude-cli|gemini`): when
+     BioCLIP's score is below 0.9 (`--fallback-below`), or it can only name a genus or family,
+     the photo goes to that AI as well. The AI is given BioCLIP's top guesses as a hint and
+     answers as usual, with field marks. Easy photos stay free and local; only the uncertain ones
+     use the AI. The Model setting then picks the fallback's model. If the AI call fails, the
+     photo keeps BioCLIP's answer. If the failure would repeat (bad key, quota used up), the
+     fallback is turned off for the rest of the run. With a species list BioCLIP's scores run
+     high, so fewer photos reach the AI; raise the threshold if you want more checked.
 
 ExifTool is **not** required: CR3s are parsed directly in `cr3.py` and DNGs in `dng.py`.
 
@@ -56,7 +97,10 @@ which also works in Develop). The dialog asks for:
   used first when it has them; what you type is the fallback. Location matters a lot with
   look-alikes: on `1J2A2741.CR3`, without one the answer was Golden-fronted Woodpecker at 0.72;
   with it, Hoffmann's Woodpecker at 0.92.
-- whether to **skip photos already tagged**
+- whether to **skip photos already tagged**. The dialog says how many of the selection are. Untick
+  it to run the AI on them again, e.g. with another backend or a species list: the new result
+  replaces the old keyword and fields. If every selected photo is already tagged, it asks
+  whether to run them again rather than doing nothing.
 - whether to **reuse IDs within a burst** (on by default). Photos are processed in capture order,
   and consecutive frames from the same camera body taken at most 2 s apart count as one burst
   (split after 10 s, so long sequences are re-checked). The first frame is identified; if the

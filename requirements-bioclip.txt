@@ -1,0 +1,6 @@
+# Extra packages for the local BioCLIP 2 backend (--backend bioclip). Install PyTorch first with
+# the CUDA build for your GPU, or pip installs the CPU-only build (works, ~1 s per photo):
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu128
+# then:
+#   pip install -r requirements-bioclip.txt
+pybioclip>=2.1

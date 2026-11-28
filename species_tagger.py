@@ -11,6 +11,7 @@ Usage:
   python species_tagger.py D:\\Photos\\2026-01-26 --out output
   python species_tagger.py 1J2A3101.CR3 --no-ai      # crop only, no API call, no sidecar
   python species_tagger.py 1J2A3101.CR3 --backend gemini   # Google Gemini (GEMINI_API_KEY)
+  python species_tagger.py 1J2A3101.CR3 --backend bioclip --species-list costa_rica.csv   # local
 """
 
 from __future__ import annotations
@@ -423,6 +424,83 @@ def heartbeat(label: str, every: float = 10.0):
         thread.join()
 
 
+# ---------------------------------------------------------------- asking a backend
+
+def ask_ai(backend: str, client, crop: Image.Image, crop_path: Path, frame: Image.Image, args,
+           context: str, out_file) -> tuple[dict, str]:
+    """Identify with one of the AI backends (api, claude-cli, gemini)."""
+    if backend == "claude-cli":
+        frame_path = out_file("_frame.jpg")
+        small = frame.copy()
+        small.thumbnail((MAX_API_EDGE, MAX_API_EDGE), Image.Resampling.LANCZOS)
+        small.save(frame_path, quality=90)
+        model = args.model or "opus"
+        log(f"   asking Claude ({model}) via Claude Code")
+        with heartbeat(f"Claude ({model})"):
+            return identify_cli(client, crop_path.resolve(), frame_path.resolve(), model, context)
+    if backend == "gemini":
+        with heartbeat("Gemini"):
+            return identify_gemini(client, api_jpeg_bytes(crop), api_jpeg_bytes(frame),
+                                   [args.model] if args.model else GEMINI_MODELS, context)
+    model = args.model or MODEL
+    model = API_MODEL_ALIASES.get(model.lower(), model)
+    log(f"   asking Claude ({model}) via the API")
+    with heartbeat(f"Claude ({model})"):
+        return identify(client, to_api_jpeg(crop), to_api_jpeg(frame), model, context)
+
+
+# Set when the AI fallback hits an error every later photo would also get (bad key, quota gone);
+# the rest of the run then keeps BioCLIP's answers instead of failing the same way each time.
+_fallback_off = threading.Event()
+
+
+def fallback_error_stops(e: Exception) -> bool:
+    if type(e).__name__ in ("AuthenticationError", "PermissionDeniedError"):
+        return True
+    return gemini_error_stops_run(e)
+
+
+def identify_bioclip(identifier, crop: Image.Image, crop_path: Path, frame: Image.Image, args,
+                     context: str, out_file) -> tuple[dict, str]:
+    """BioCLIP 2's answer, or, when it's below --fallback-below or not down to species, the
+    --fallback AI's answer, given BioCLIP's top candidates as a hint."""
+    log("   asking BioCLIP 2 (local)")
+    # The model sees 224 px either way; shrinking the full frame here first is just quicker.
+    small = frame.copy()
+    small.thumbnail((MAX_API_EDGE, MAX_API_EDGE), Image.Resampling.LANCZOS)
+    result, served_by, candidates = identifier.identify(crop, small)
+    conf = float(result.get("confidence") or 0)
+    log(f"   BioCLIP 2: {result['common_name'] or 'nothing'}, {result['rank']}, {conf:.2f}")
+    sure = result["rank"] == "species" and conf >= args.fallback_below
+    if not args.fallback or sure:
+        return result, served_by
+    if _fallback_off.is_set():
+        log("   AI fallback is off for the rest of this run (see the error above)")
+        return result, served_by
+
+    hint = "A local image classifier (BioCLIP 2) wasn't sure. Its top guesses: " + "; ".join(
+        f"{c['common_name']} ({c['scientific_name']}) {c['score']:.2f}" for c in candidates) + (
+        ". It often confuses look-alikes and can miss the right species entirely: treat these as "
+        "hints only, and go by the field marks you can see.")
+    why = (f"only to {result['rank']}" if result["rank"] != "species"
+           else f"below {args.fallback_below:.2f}")
+    log(f"   BioCLIP is {why}: asking the AI fallback ({args.fallback})")
+    try:
+        ai_result, ai_by = ask_ai(args.fallback, args.fallback_client, crop, crop_path, frame, args,
+                                  f"{context}\n{hint}".strip(), out_file)
+    except Exception as e:
+        # BioCLIP's answer is still a usable tag; failing the photo would lose it.
+        log(f"   AI fallback FAILED ({type(e).__name__}: {e}); keeping BioCLIP's answer")
+        if fallback_error_stops(e) and not _fallback_off.is_set():
+            _fallback_off.set()
+            log("   Turning the AI fallback off for the rest of this run.")
+        result["notes"] += f" AI fallback failed: {type(e).__name__}."
+        return result, served_by
+    bio = f"{result['common_name'] or 'nothing'} {conf:.2f}"
+    ai_result["notes"] = f"{ai_result.get('notes', '')} [BioCLIP 2 said {bio}.]".strip()
+    return ai_result, f"{served_by} -> {ai_by}"
+
+
 # ---------------------------------------------------------------- main
 
 def process(path: Path, out_dir: Path, args, client, location: str | None,
@@ -470,26 +548,10 @@ def process(path: Path, out_dir: Path, args, client, location: str | None,
     context = context_line(location, data.date_taken)
     if context:
         log(f"   context: {context}")
-    if args.backend == "claude-cli":
-        frame_path = out_file("_frame.jpg")
-        small = frame.copy()
-        small.thumbnail((MAX_API_EDGE, MAX_API_EDGE), Image.Resampling.LANCZOS)
-        small.save(frame_path, quality=90)
-        model = args.model or "opus"
-        log(f"   asking Claude ({model}) via Claude Code")
-        with heartbeat(f"Claude ({model})"):
-            result, served_by = identify_cli(client, crop_path.resolve(), frame_path.resolve(),
-                                             model, context)
-    elif args.backend == "gemini":
-        with heartbeat("Gemini"):
-            result, served_by = identify_gemini(client, api_jpeg_bytes(crop), api_jpeg_bytes(frame),
-                                                [args.model] if args.model else GEMINI_MODELS, context)
+    if args.backend == "bioclip":
+        result, served_by = identify_bioclip(client, crop, crop_path, frame, args, context, out_file)
     else:
-        model = args.model or MODEL
-        model = API_MODEL_ALIASES.get(model.lower(), model)
-        log(f"   asking Claude ({model}) via the API")
-        with heartbeat(f"Claude ({model})"):
-            result, served_by = identify(client, to_api_jpeg(crop), to_api_jpeg(frame), model, context)
+        result, served_by = ask_ai(args.backend, client, crop, crop_path, frame, args, context, out_file)
     out_file(".json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     found.update(result=result, model=served_by,
                  tagged_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
@@ -677,6 +739,18 @@ def make_client(args):
         return client
     if args.backend == "gemini":
         return gemini_client()
+    if args.backend == "bioclip":
+        import bioclip_backend
+        if args.fallback:
+            print(f"AI fallback: {args.fallback}, for photos BioCLIP scores below "
+                  f"{args.fallback_below:.2f} or can't name to species")
+            # Made first, so a missing key or claude CLI shows up before the model loads.
+            args.fallback_client = make_client(argparse.Namespace(**{**vars(args), "backend": args.fallback}))
+        else:
+            print("AI fallback: off. Photos BioCLIP isn't sure of keep its answer (flagged _check).")
+        if not args.species_list:
+            print("No species list: BioCLIP may suggest species from anywhere in the world.")
+        return bioclip_backend.BioclipIdentifier(args.species_list)
     import anthropic
     # Several photos at once can briefly exceed a new account's rate limit; the SDK waits and
     # retries a 429 (honouring retry-after), so allow a few more tries than its default 2.
@@ -689,9 +763,19 @@ def main() -> int:
     ap.add_argument("--out", type=Path, default=Path("output"), help="folder for crops and JSON (default: output)")
     ap.add_argument("--crop-scale", type=float, default=0.5,
                     help="crop side as a fraction of the image's short edge (default 0.5)")
-    ap.add_argument("--backend", choices=["api", "claude-cli", "gemini"], default="api",
+    ap.add_argument("--backend", choices=["api", "claude-cli", "gemini", "bioclip"], default="api",
                     help="api: Anthropic API key (default). claude-cli: Claude Code, billed to your "
-                         "subscription. gemini: Google Gemini API key (GEMINI_API_KEY), free tier available")
+                         "subscription. gemini: Google Gemini API key (GEMINI_API_KEY), free tier available. "
+                         "bioclip: BioCLIP 2 on this PC, no AI service (pip install -r requirements-bioclip.txt)")
+    ap.add_argument("--species-list", type=Path,
+                    help="bioclip backend: only predict species in this file (one scientific name per "
+                         "line, or a CSV with a scientific_name column), e.g. from make_species_list.py")
+    ap.add_argument("--fallback", choices=["api", "claude-cli", "gemini"],
+                    help="bioclip backend: when BioCLIP isn't sure, ask this AI backend instead, giving "
+                         "it BioCLIP's top guesses as a hint. --model then picks the fallback's model")
+    ap.add_argument("--fallback-below", type=float, default=0.9,
+                    help="bioclip backend: use the --fallback AI when BioCLIP's score is below this, "
+                         "or when it can only name a genus or family (default 0.9)")
     ap.add_argument("--model", default=None,
                     help=f"model id (default {MODEL} for api, 'opus' for claude-cli; "
                          f"opus/sonnet/haiku work for both, "

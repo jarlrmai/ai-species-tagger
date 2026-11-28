@@ -11,6 +11,7 @@ local BACKEND_LIST = {
 	{ title = "Claude subscription (Claude Code CLI)", value = 'claude-cli' },
 	{ title = "Claude API key (ANTHROPIC_API_KEY)", value = 'api' },
 	{ title = "Google Gemini API key (GEMINI_API_KEY)", value = 'gemini' },
+	{ title = "BioCLIP 2 on this PC (free, no AI service)", value = 'bioclip' },
 }
 Settings.BACKENDS = {}
 for _, b in ipairs(BACKEND_LIST) do
@@ -25,6 +26,17 @@ function Settings.backendItems()
 	return items
 end
 
+-- Choices for BioCLIP's AI fallback: none, or one of the AI backends.
+function Settings.fallbackItems()
+	local items = { { title = "None (always use BioCLIP's answer)", value = '' } }
+	for _, b in ipairs(BACKEND_LIST) do
+		if b.value ~= 'bioclip' then
+			items[#items + 1] = { title = b.title, value = b.value }
+		end
+	end
+	return items
+end
+
 local function repoRoot()
 	return LrPathUtils.parent(LrPathUtils.parent(_PLUGIN.path))
 end
@@ -35,9 +47,12 @@ function Settings.defaults()
 		pythonPath = LrPathUtils.child(LrPathUtils.child(LrPathUtils.child(root, '.venv'), 'Scripts'), 'python.exe'),
 		scriptPath = LrPathUtils.child(root, 'species_tagger.py'),
 		backend = 'claude-cli',     -- 'claude-cli' (Claude subscription), 'api' (ANTHROPIC_API_KEY)
-		                            -- or 'gemini' (GEMINI_API_KEY)
+		                            -- 'gemini' (GEMINI_API_KEY) or 'bioclip' (local model)
 		model = '',                 -- blank: the script's default for the backend
 		claudePath = '',            -- blank: claude on PATH, then the VS Code extension's copy
+		speciesList = '',           -- bioclip: CSV of species to limit answers to (make_species_list.py)
+		fallback = '',              -- bioclip: AI backend to ask when BioCLIP isn't sure ('' = none)
+		fallbackBelow = 0.9,        -- bioclip: ask the fallback below this score (or above species rank)
 		workers = 4,                -- photos worked on at once
 		checkThreshold = 0.7,       -- below this confidence the photo also gets Species > _check
 		highThreshold = 0.9,        -- at or above this the confidence band is "high"

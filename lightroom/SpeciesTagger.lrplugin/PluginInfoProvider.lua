@@ -54,6 +54,18 @@ local function sectionsForTopOfDialog(f, propertyTable)
 				},
 			},
 			pathRow("Claude CLI:", 'claudePath', "Choose claude.exe (leave blank to find it automatically)"),
+			pathRow("Species list:", 'speciesList', "Choose a species list CSV (BioCLIP only; see make_species_list.py)"),
+			f:row {
+				f:static_text { title = "AI fallback:", alignment = 'right', width = share 'labelWidth' },
+				f:popup_menu { value = bind 'fallback', items = Settings.fallbackItems() },
+				f:static_text { title = "below" },
+				f:edit_field { value = bind 'fallbackBelow', min = 0, max = 1, precision = 2, width_in_chars = 5 },
+			},
+			f:row {
+				f:static_text { title = "", width = share 'labelWidth' },
+				f:static_text { title = "BioCLIP only: when its score is below this, or it can't name a species, ask this AI.\n"
+					.. "Model above then picks the fallback's model.", height_in_lines = 2 },
+			},
 			f:row {
 				f:static_text { title = "Model:", alignment = 'right', width = share 'labelWidth' },
 				f:edit_field { value = bind 'model', width_in_chars = 25, immediate = true },
