@@ -3,8 +3,19 @@
 For each Canon CR3 or DNG (e.g. from DxO PureRAW):
   1. pull the largest embedded JPEG and the AF points out of the raw
   2. crop around the in-focus AF point(s)
-  3. ask Claude (or Gemini) to identify the species
-  4. write the result to an XMP sidecar next to the raw
+  3. identify the species with the chosen --backend:
+       api         Claude via an Anthropic API key (default)
+       claude-cli  Claude Code, billed to your claude.ai subscription
+       gemini      Google Gemini (GEMINI_API_KEY)
+       bioclip     BioCLIP 2 run locally on this PC: no key, nothing uploaded.
+                   --species-list limits it to a region's species; --fallback sends
+                   photos it's unsure of to one of the AI backends above
+  4. save the result:
+       - the crop, and the answer as JSON, in the --out folder (only the crop with --no-ai)
+       - from the Lightroom plugin (--jobs), a result file per photo that the plugin writes
+         into the catalog; frames of a burst reuse the first High-confidence ID
+       - for a CR3, an XMP sidecar next to the raw (not with --dry-run). DNGs get no
+         sidecar, as Lightroom reads their metadata from inside the file; use the plugin
 
 Usage:
   python species_tagger.py 1J2A3101.CR3
@@ -12,6 +23,7 @@ Usage:
   python species_tagger.py 1J2A3101.CR3 --no-ai      # crop only, no API call, no sidecar
   python species_tagger.py 1J2A3101.CR3 --backend gemini   # Google Gemini (GEMINI_API_KEY)
   python species_tagger.py 1J2A3101.CR3 --backend bioclip --species-list costa_rica.csv   # local
+  python species_tagger.py D:\\Photos --backend bioclip --fallback claude-cli   # local, Claude when unsure
 """
 
 from __future__ import annotations
