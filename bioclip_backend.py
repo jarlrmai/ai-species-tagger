@@ -57,9 +57,12 @@ def common_key(name: str) -> str:
     return "".join(ch for ch in name if ch.isalpha())
 
 
-def read_species_list(path: Path) -> list[tuple[str, str]]:
-    """(scientific name, common name) pairs from a text file (one scientific name per line) or a
-    CSV with a scientific_name (or species) column and optionally a common_name column."""
+def read_species_list(path: Path) -> list[tuple[str, str, str, str]]:
+    """(scientific name, common name, look-alike group, BioCLIP's name) from a text file (one
+    scientific name per line) or a CSV with a scientific_name (or species) column and optionally
+    common_name, lookalike and bioclip_name columns. Species with the same lookalike value are
+    ones BioCLIP mixes up. bioclip_name is the scientific name BioCLIP knows a species by when
+    neither name matches (a renamed genus whose common name changed too)."""
     text = path.read_text(encoding="utf-8-sig")
     lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("#")]
     if lines and ("," in lines[0] or path.suffix.lower() == ".csv"):
@@ -67,13 +70,19 @@ def read_species_list(path: Path) -> list[tuple[str, str]]:
         header = [h.strip().lower() for h in rows[0]]
         sci = next((header.index(c) for c in ("scientific_name", "species", "name") if c in header), None)
         com = header.index("common_name") if "common_name" in header else None
+        look = header.index("lookalike") if "lookalike" in header else None
+        alias = header.index("bioclip_name") if "bioclip_name" in header else None
+
+        def col(r, i):
+            return r[i] if i is not None and i < len(r) else ""
         if sci is None:   # no header: the first column is the name
-            pairs = [(r[0], "") for r in rows if r]
+            entries = [(r[0], "", "", "") for r in rows if r]
         else:
-            pairs = [(r[sci], r[com] if com is not None and com < len(r) else "") for r in rows[1:] if r]
+            entries = [(r[sci], col(r, com), col(r, look), col(r, alias)) for r in rows[1:] if r]
     else:
-        pairs = [(ln.strip(), "") for ln in lines]
-    return [(" ".join(s.split()[:2]), c.strip()) for s, c in pairs if len(s.split()) >= 2]
+        entries = [(ln.strip(), "", "", "") for ln in lines]
+    return [(" ".join(s.split()[:2]), c.strip(), g.strip().lower(), " ".join(a.split()[:2]))
+            for s, c, g, a in entries if len(s.split()) >= 2]
 
 
 class BioclipIdentifier:
@@ -101,6 +110,8 @@ class BioclipIdentifier:
         # means one to one. With a species list, two BioCLIP taxa (an old and a new name) can
         # both match one list entry, and their scores are added together.
         self.label_of = None
+        # Look-alike group of each names index that has one, from the species list's lookalike column.
+        self.group_of: dict[int, str] = {}
         if species_list:
             self.names = self._apply_species_list(species_list, log)
         else:
@@ -115,15 +126,17 @@ class BioclipIdentifier:
         log(f"BioCLIP 2 ready: {len(self.names):,} taxa{self.filter_note}")
 
     def _apply_species_list(self, path: Path, log) -> None:
-        """Keep only the taxa on the list. A name is matched on its scientific name, else on its
-        common name: lists from iNaturalist use newer taxonomy than TreeOfLife-200M, so renamed
+        """Keep only the taxa on the list. A name is matched on its scientific name (or its
+        bioclip_name), else on its common name: lists from iNaturalist use newer taxonomy than TreeOfLife-200M, so renamed
         genera (Cattle Egret: Bubulcus ibis -> Ardea ibis) only match that way. Matched taxa are
         then reported under the list's names, so tags use the list's current taxonomy."""
         wanted = read_species_list(path)
         if not wanted:
             raise ValueError(f"No scientific names found in {path}")
-        by_sci = {sci_key(s): (s, c) for s, c in wanted}
-        by_common = {common_key(c): (s, c) for s, c in wanted if c}
+        by_sci = {sci_key(s): (s, c) for s, c, _, _ in wanted}
+        by_sci.update({sci_key(a): (s, c) for s, c, _, a in wanted if a})
+        by_common = {common_key(c): (s, c) for s, c, _, _ in wanted if c}
+        group_by_sci = {sci_key(s): g for s, _, g, _ in wanted if g}
         keep, label_of, names, index = [], [], [], {}
         for sci, common in self.clf.txt_names:
             hit = by_sci.get(f"{sci[-2]} {sci[-1]}".lower())
@@ -138,11 +151,13 @@ class BioclipIdentifier:
                 # BioCLIP's family and above, the list's genus, epithet and common name
                 genus, epithet = hit[0].split()[:2]
                 names.append([list(sci[:5]) + [genus, epithet], hit[1] or common])
+                if key in group_by_sci:
+                    self.group_of[index[key]] = group_by_sci[key]
             label_of.append(index[key])
         matched = set(index)
         if not matched:
             raise ValueError(f"None of the {len(wanted)} names in {path} are BioCLIP taxa")
-        missing = [s for s, _ in wanted if sci_key(s) not in matched]
+        missing = [s for s, _, _, _ in wanted if sci_key(s) not in matched]
         if missing:
             # Splits and renames whose common name also changed. These can't be predicted.
             shown = ", ".join(missing[:8]) + (", ..." if len(missing) > 8 else "")
@@ -163,16 +178,25 @@ class BioclipIdentifier:
             return probs
         return torch.zeros(probs.shape[0], len(self.names)).index_add_(1, self.label_of, probs)
 
-    def identify(self, crop: Image.Image, frame: Image.Image, k: int = 5) -> tuple[dict, str, list[dict]]:
+    def identify(self, crop: Image.Image, frame: Image.Image,
+                 k: int = 5) -> tuple[dict, str, list[dict], list[str]]:
         """(result in species_tagger's RESULT_SCHEMA, model label for the record, the top `k`
-        species as {common_name, scientific_name, score}, e.g. to hint an AI fallback)."""
+        species as {common_name, scientific_name, score}, e.g. to hint an AI fallback, and the
+        common names of the answer's look-alike group, empty when it has none)."""
         p_crop, p_frame = self._probs([crop, frame])
         probs = CROP_WEIGHT * p_crop + (1 - CROP_WEIGHT) * p_frame
         top = probs.topk(min(k, probs.shape[0]))
         candidates = [dict(self._names_of(int(i)), score=round(float(p), 3))
                       for p, i in zip(top.values, top.indices) if float(p) >= MIN_ALTERNATIVE]
-        return (self._result(probs), MODEL_NAME + (" (species list)" if self.filter_note else ""),
-                candidates)
+        result = self._result(probs)
+        lookalikes = []
+        if result["rank"] == "species":
+            group = self.group_of.get(int(probs.argmax()))
+            if group:
+                lookalikes = [self._names_of(i)["common_name"]
+                              for i, g in sorted(self.group_of.items()) if g == group]
+        return (result, MODEL_NAME + (" (species list)" if self.filter_note else ""),
+                candidates, lookalikes)
 
     def _names_of(self, i: int) -> dict:
         sci, common = self.names[i]

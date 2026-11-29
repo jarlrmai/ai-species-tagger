@@ -483,29 +483,51 @@ def fallback_error_stops(e: Exception) -> bool:
     return gemini_error_stops_run(e)
 
 
+# Highest confidence kept for a BioCLIP answer in a look-alike group when no AI checks it: under
+# the plugin's Low band (0.7 by default), like a genus-only answer.
+LOOKALIKE_MAX = 0.49
+
+
 def identify_bioclip(identifier, crop: Image.Image, crop_path: Path, frame: Image.Image, args,
                      context: str, out_file) -> tuple[dict, str]:
-    """BioCLIP 2's answer, or, when it's below --fallback-below or not down to species, the
-    --fallback AI's answer, given BioCLIP's top candidates as a hint."""
+    """BioCLIP 2's answer, or, when it's below --fallback-below, not down to species or one of a
+    look-alike group in the species list, the --fallback AI's answer, given BioCLIP's top
+    candidates as a hint."""
     log("   asking BioCLIP 2 (local)")
     # The model sees 224 px either way; shrinking the full frame here first is just quicker.
     small = frame.copy()
     small.thumbnail((MAX_API_EDGE, MAX_API_EDGE), Image.Resampling.LANCZOS)
-    result, served_by, candidates = identifier.identify(crop, small)
+    result, served_by, candidates, lookalikes = identifier.identify(crop, small)
     conf = float(result.get("confidence") or 0)
     log(f"   BioCLIP 2: {result['common_name'] or 'nothing'}, {result['rank']}, {conf:.2f}")
-    sure = result["rank"] == "species" and conf >= args.fallback_below
-    if not args.fallback or sure:
+    if lookalikes:
+        log(f"   look-alikes BioCLIP mixes up: {' / '.join(lookalikes)}")
+    sure = result["rank"] == "species" and conf >= args.fallback_below and not lookalikes
+
+    def keep_bioclip() -> tuple[dict, str]:
+        if lookalikes:
+            # BioCLIP can be confidently wrong between these, so its score means little: keep
+            # the confidence under LOOKALIKE_MAX, so the photo is flagged Low (_check) and its
+            # answer isn't reused across a burst.
+            result["confidence"] = round(min(conf, LOOKALIKE_MAX), 3)
+            result["notes"] += (f" One of the look-alikes {' / '.join(lookalikes)}, which BioCLIP "
+                                f"mixes up: check it (BioCLIP's score was {conf:.2f}).")
         return result, served_by
+
+    if not args.fallback or sure:
+        return keep_bioclip()
     if _fallback_off.is_set():
         log("   AI fallback is off for the rest of this run (see the error above)")
-        return result, served_by
+        return keep_bioclip()
 
     hint = "A local image classifier (BioCLIP 2) wasn't sure. Its top guesses: " + "; ".join(
         f"{c['common_name']} ({c['scientific_name']}) {c['score']:.2f}" for c in candidates) + (
         ". It often confuses look-alikes and can miss the right species entirely: treat these as "
-        "hints only, and go by the field marks you can see.")
+        "hints only, and go by the field marks you can see.") + (
+        f" It is often wrong between {' and '.join(lookalikes)}; decide between them (or any "
+        "other species) from the field marks." if lookalikes else "")
     why = (f"only to {result['rank']}" if result["rank"] != "species"
+           else "on a look-alike" if lookalikes and conf >= args.fallback_below
            else f"below {args.fallback_below:.2f}")
     log(f"   BioCLIP is {why}: asking the AI fallback ({args.fallback})")
     try:
@@ -518,7 +540,7 @@ def identify_bioclip(identifier, crop: Image.Image, crop_path: Path, frame: Imag
             _fallback_off.set()
             log("   Turning the AI fallback off for the rest of this run.")
         result["notes"] += f" AI fallback failed: {type(e).__name__}."
-        return result, served_by
+        return keep_bioclip()
     bio = f"{result['common_name'] or 'nothing'} {conf:.2f}"
     ai_result["notes"] = f"{ai_result.get('notes', '')} [BioCLIP 2 said {bio}.]".strip()
     return ai_result, f"{served_by} -> {ai_by}"
@@ -766,7 +788,7 @@ def make_client(args):
         import bioclip_backend
         if args.fallback:
             print(f"AI fallback: {args.fallback}, for photos BioCLIP scores below "
-                  f"{args.fallback_below:.2f} or can't name to species")
+                  f"{args.fallback_below:.2f}, can't name to species, or name as one of a look-alike group")
             # Made first, so a missing key or claude CLI shows up before the model loads.
             args.fallback_client = make_client(argparse.Namespace(**{**vars(args), "backend": args.fallback}))
         else:
@@ -792,13 +814,15 @@ def main() -> int:
                          "bioclip: BioCLIP 2 on this PC, no AI service (pip install -r requirements-bioclip.txt)")
     ap.add_argument("--species-list", type=Path,
                     help="bioclip backend: only predict species in this file (one scientific name per "
-                         "line, or a CSV with a scientific_name column), e.g. from make_species_list.py")
+                         "line, or a CSV with a scientific_name column), e.g. from make_species_list.py. "
+                         "Species sharing a value in an optional lookalike column always go to "
+                         "--fallback, or are flagged _check without one")
     ap.add_argument("--fallback", choices=["api", "claude-cli", "gemini"],
                     help="bioclip backend: when BioCLIP isn't sure, ask this AI backend instead, giving "
                          "it BioCLIP's top guesses as a hint. --model then picks the fallback's model")
     ap.add_argument("--fallback-below", type=float, default=0.9,
                     help="bioclip backend: use the --fallback AI when BioCLIP's score is below this, "
-                         "or when it can only name a genus or family (default 0.9)")
+                         "or when it can only name a genus or family, or names a look-alike (default 0.9)")
     ap.add_argument("--model", default=None,
                     help=f"model id (default {MODEL} for api, 'opus' for claude-cli; "
                          f"opus/sonnet/haiku work for both, "

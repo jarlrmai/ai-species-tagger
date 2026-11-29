@@ -63,6 +63,19 @@ runs in real Lightroom may still turn up rough edges.
      On `1J2A2741.CR3`, with no list it said Hoffmann's Woodpecker at only 0.56 (Golden-fronted
      at 0.38); with the Costa Rica list, Hoffmann's at 0.99.
 
+     A list can have two optional columns, which you add by hand (`make_species_list.py`
+     doesn't write them; see `species_lists/uk_wildlife.csv`):
+     - `bioclip_name`: the scientific name BioCLIP knows a species by, for the names it prints
+       as left out at the start of a run. These are genera renamed since its training data whose
+       common name changed too (Greater Whitethroat: `Curruca communis`, BioCLIP's
+       `Sylvia communis`, "Common whitethroat"). A species left out can never be the answer:
+       until this was set, every Greater Whitethroat came out as Lesser.
+     - `lookalike`: species with the same value (e.g. `whitethroat` on both whitethroats) are
+       ones BioCLIP mixes up even on clear photos, often with a high score. When it names one,
+       the photo always goes to the AI fallback, told which look-alikes to decide between. With
+       no fallback, BioCLIP's answer is kept with its confidence cut to 0.49, so it's flagged
+       Low (`_check`) and not reused across a burst.
+
      How it differs from the AI backends:
      - Notes list the top scores, with no field marks.
      - It always names something, even when there's no animal in the photo.
