@@ -47,7 +47,8 @@ def tidy_common_name(name: str) -> str:
 
 
 def sci_key(name: str) -> str:
-    """'Melanerpes hoffmannii hoffmannii' -> 'melanerpes hoffmannii'."""
+    """Lookup key for a scientific name: genus and species only, lowercased, so a subspecies or
+    a difference in case still matches. 'Melanerpes hoffmannii hoffmannii' -> 'melanerpes hoffmannii'."""
     return " ".join(name.split()[:2]).lower()
 
 
@@ -74,6 +75,7 @@ def read_species_list(path: Path) -> list[tuple[str, str, str, str]]:
         alias = header.index("bioclip_name") if "bioclip_name" in header else None
 
         def col(r, i):
+            """Cell i of row r, or '' when the column is missing or the row is short."""
             return r[i] if i is not None and i < len(r) else ""
         if sci is None:   # no header: the first column is the name
             entries = [(r[0], "", "", "") for r in rows if r]
@@ -90,6 +92,10 @@ class BioclipIdentifier:
     on the GPU, which is fast enough that the other workers barely wait)."""
 
     def __init__(self, species_list: Path | None = None, device: str | None = None, log=print):
+        """Load the model and its taxon embeddings (downloading them on the first run), limit
+        them to `species_list` when one is given, and index the taxa by genus and family for
+        rolling scores up. `device` is 'cuda' or 'cpu' (default: the GPU if there is one);
+        `log` receives the progress lines."""
         os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
         os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
         # Harmless at import: "triton not found" (a GPU compiler this doesn't use).
@@ -125,11 +131,12 @@ class BioclipIdentifier:
             self.groups[4][tuple(sci[:5])].append(i)
         log(f"BioCLIP 2 ready: {len(self.names):,} taxa{self.filter_note}")
 
-    def _apply_species_list(self, path: Path, log) -> None:
+    def _apply_species_list(self, path: Path, log) -> list:
         """Keep only the taxa on the list. A name is matched on its scientific name (or its
         bioclip_name), else on its common name: lists from iNaturalist use newer taxonomy than TreeOfLife-200M, so renamed
         genera (Cattle Egret: Bubulcus ibis -> Ardea ibis) only match that way. Matched taxa are
-        then reported under the list's names, so tags use the list's current taxonomy."""
+        then reported under the list's names, so tags use the list's current taxonomy.
+        Returns the new self.names; also sets label_of, group_of and filter_note."""
         wanted = read_species_list(path)
         if not wanted:
             raise ValueError(f"No scientific names found in {path}")
@@ -199,12 +206,17 @@ class BioclipIdentifier:
                 candidates, lookalikes)
 
     def _names_of(self, i: int) -> dict:
+        """{common_name, scientific_name} for entry i of self.names. The common name is tidied
+        to title case, or is the scientific name when BioCLIP has no common name for it."""
         sci, common = self.names[i]
         sci_name = f"{sci[-2]} {sci[-1]}"
         return {"common_name": tidy_common_name(common) if common else sci_name,
                 "scientific_name": sci_name}
 
     def _result(self, probs) -> dict:
+        """Turn one row of combined scores into a result in species_tagger's RESULT_SCHEMA: the
+        best species when it reaches ROLLUP_MIN, else its genus or family (see _rollup), with
+        the next best species as alternatives and the top three scores in the notes."""
         top = probs.topk(min(50, probs.shape[0]))
         ranked = [(float(p), int(i)) for p, i in zip(top.values, top.indices)]
         species_entry = self._names_of
