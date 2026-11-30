@@ -1,4 +1,4 @@
--- Tag Species with AI: runs species_tagger.py on each selected CR3 or DNG and writes the result into
+-- Tag Species with AI: runs species_tagger.py on each selected CR2, CR3 or DNG and writes the result into
 -- the catalogue as a keyword (Species > <common name>) plus the plugin's metadata fields.
 
 local LrApplication = import 'LrApplication'
@@ -22,7 +22,7 @@ logger:enable('logfile')   -- %LOCALAPPDATA%\Adobe\Lightroom\Logs\LrClassicLogs\
 local PARENT_KEYWORD = 'Species'
 local CHECK_KEYWORD = '_check'
 -- File types species_tagger.py reads (its READERS).
-local SUPPORTED = { cr3 = true, dng = true }
+local SUPPORTED = { cr2 = true, cr3 = true, dng = true }
 local WRITE_EVERY = 10     -- save to the catalogue after this many photos, so a crash loses little
 local KEEP_RUNS = 5        -- run folders kept in %TEMP%\AISpeciesTagger for looking back at logs
 -- A run refreshes prefs.runAliveAt while it works; one not refreshed for this long has ended
@@ -509,7 +509,7 @@ local function askOptions(context, prefs, count, tagged, skippedText)
 	local contents = f:column {
 		bind_to_object = props,
 		spacing = f:control_spacing(),
-		f:static_text { title = string.format("%d CR3/DNG photo(s) to look at.%s", count, skippedText) },
+		f:static_text { title = string.format("%d CR2/CR3/DNG photo(s) to look at.%s", count, skippedText) },
 		f:row {
 			f:static_text { title = "Location:" },
 			f:edit_field { value = bind 'location', width_in_chars = 40, immediate = true },
@@ -632,7 +632,7 @@ local function tagSpecies(context)
 		end
 	end
 
-	-- Real CR3/DNG files only, each file once (virtual copies share their master's file).
+	-- Real CR2/CR3/DNG files only, each file once (virtual copies share their master's file).
 	local candidates, seen = {}, {}
 	local notSupported, virtual = 0, 0
 	for _, photo in ipairs(catalog:getTargetPhotos()) do
@@ -649,11 +649,11 @@ local function tagSpecies(context)
 
 	local skippedText = ''
 	if notSupported > 0 or virtual > 0 then
-		skippedText = string.format("\nIgnoring %d photo(s) that aren't CR3 or DNG and %d virtual cop(ies).",
+		skippedText = string.format("\nIgnoring %d photo(s) that aren't CR2, CR3 or DNG and %d virtual cop(ies).",
 			notSupported, virtual)
 	end
 	if #candidates == 0 then
-		LrDialogs.message("AI Species Tagger", "None of the selected photos is a CR3 or DNG." .. skippedText, 'info')
+		LrDialogs.message("AI Species Tagger", "None of the selected photos is a CR2, CR3 or DNG." .. skippedText, 'info')
 		return
 	end
 

@@ -1,7 +1,7 @@
 # AI Species Tagger for Lightroom Classic
 
 A Lightroom Classic plugin that identifies the wildlife in your photos with Claude (or Google Gemini) and tags it
-in the catalogue. For each selected Canon CR3 (or DNG, e.g. from DxO PureRAW), it crops around the in-focus AF point, sends the crop
+in the catalogue. For each selected Canon CR3 or CR2 (or DNG, e.g. from DxO PureRAW), it crops around the in-focus AF point, sends the crop
 and the full frame to Claude, and adds a **Species > \<common name\>** keyword plus searchable
 fields: scientific name, confidence, field-mark notes, alternatives and more.
 
@@ -99,7 +99,7 @@ runs in real Lightroom may still turn up rough edges.
      fallback is turned off for the rest of the run. With a species list BioCLIP's scores run
      high, so fewer photos reach the AI; raise the threshold if you want more checked.
 
-ExifTool is **not** required: CR3s are parsed directly in `cr3.py` and DNGs in `dng.py`.
+ExifTool is **not** required: CR3s are parsed directly in `cr3.py`, CR2s in `cr2.py` and DNGs in `dng.py`.
 
 ## Use
 
@@ -128,7 +128,7 @@ which also works in Develop). The dialog asks for:
   the model's thought summaries as they arrive (Gemini), then the result or the full error.
   It closes by itself 10 seconds after the run ends, whether it succeeded or failed.
 
-Files other than CR3 and DNG, virtual copies and offline files are skipped. One run of the script
+Files other than CR2, CR3 and DNG, virtual copies and offline files are skipped. One run of the script
 handles all the photos, working on 4 at a time (**At once** in Plug-in Manager; 1 to 8). Bursts
 run in parallel, but frames within a burst wait for each other, so a burst's reuse still works.
 With the API backend and Sonnet, 79 photos took about 6 to 7 minutes one at a time; at 4 at once
@@ -149,6 +149,8 @@ For each photo, straight into the catalogue (no XMP sidecars):
 - **Species > _check** as well, when the confidence is below the "flag below" threshold (0.7)
 - plugin fields: species, scientific name, rank, confidence, confidence band
   (high/medium/low/no wildlife), notes, alternatives, location used, crop source, model and time.
+  When BioCLIP's own answer is kept, "location used" holds the species list's file name (e.g.
+  `uk_wildlife.csv`) instead, since BioCLIP ignores the location; it is blank with no list.
   They're shown in the **AI Species** Metadata panel preset, and confidence band works in smart
   collections, e.g. "Confidence band is Low" to review the uncertain ones.
 
@@ -182,6 +184,11 @@ the DNG's private data, so for Canon the same AF data is read from there. Checke
 5 DNG from the R5: the AF point lands on the eye, as in the CR3. DNGs from other makes get a
 centre crop.
 
+**CR2.** Canon DSLR raws (e.g. the 80D) are TIFF files: IFD0 holds the full-size JPEG, and the
+Canon maker notes in the EXIF IFD hold the same AFInfo2 tag as a CR3. Checked on an 80D CR2 shot
+with the centre point, which lands on the bird; an off-centre point has not been checked yet, so
+the Y direction on DSLRs is unconfirmed.
+
 On the R5, a positive Y position means up. This was checked on `1J2A3101.CR3`: the in-focus
 Eye Detection AF point lands on the dove's eye. Other Canon bodies may differ.
 
@@ -198,7 +205,7 @@ python species_tagger.py 1J2A3101.CR3 --no-ai    # check the crop first, no AI c
 python species_tagger.py 1J2A3101.CR3 --backend claude-cli   # using your Claude subscription
 python species_tagger.py 1J2A3101.CR3 --backend gemini       # using GEMINI_API_KEY
 python species_tagger.py 1J2A3101.CR3            # identify via API key + write 1J2A3101.xmp
-python species_tagger.py D:\Photos\Birds --location "Costa Rica"   # every CR3 and DNG in a folder
+python species_tagger.py D:\Photos\Birds --location "Costa Rica"   # every CR2, CR3 and DNG in a folder
 ```
 
 On the command line the default backend is the Claude API key; add `--backend claude-cli` to use
@@ -219,7 +226,7 @@ fails. `--jobs FILE` takes the photos from a job file instead (the plugin uses t
 | `output/<name>_crop.jpg` | full-resolution crop around the focus point |
 | `output/<name>_af.jpg` | small full frame: AF box in red, crop in yellow |
 | `output/<name>.json` | the raw AI result |
-| `<name>.xmp` (beside the CR3) | keywords + species fields |
+| `<name>.xmp` (beside the CR3 or CR2) | keywords + species fields |
 
 The sidecar gets `dc:subject` keywords (common and scientific name), `lr:hierarchicalSubject`
 `Species|<common name>`, and `aitag:*` fields (names, rank, confidence, notes, alternatives,
@@ -235,7 +242,7 @@ the AI keywords.
 
 ## Known limits
 
-- CR3 and DNG only; AF points for Canon only. Only the Canon R5 has been checked. Mirrored EXIF orientations (2, 4, 5, 7) are
+- CR2, CR3 and DNG only; AF points for Canon only. Checked on the Canon R5 (CR3) and 80D (CR2, centre point only). Mirrored EXIF orientations (2, 4, 5, 7) are
   ignored.
 - The plugin is Windows only. Paths containing non-ASCII characters may not survive Lightroom's
   `LrTasks.execute`.

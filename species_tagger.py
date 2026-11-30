@@ -46,13 +46,14 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw
 
+import cr2
 import cr3
 import dng
 import xmp_sidecar
 
 # Raw formats this script reads, by extension. DNG AF points come from Canon maker notes the
 # converter kept; other cameras' DNGs fall back to a centre crop.
-READERS = {".cr3": cr3.read_cr3, ".dng": dng.read_dng}
+READERS = {".cr3": cr3.read_cr3, ".cr2": cr2.read_cr2, ".dng": dng.read_dng}
 
 MODEL = "claude-opus-5-5"
 # Claude Code's short model names, so the same --model works with the api backend.
@@ -546,6 +547,15 @@ def identify_bioclip(identifier, crop: Image.Image, crop_path: Path, frame: Imag
     return ai_result, f"{served_by} -> {ai_by}"
 
 
+def location_used(args, served_by: str | None, location: str | None) -> str | None:
+    """What to record as the "Location used". BioCLIP ignores the location; what narrows its
+    answer is the species list, so record that file's name instead. An answer from the AI
+    fallback (model "bioclip... -> ...") did use the location."""
+    if args.backend != "bioclip" or not served_by or "->" in served_by:
+        return location
+    return args.species_list.name if args.species_list else None
+
+
 # ---------------------------------------------------------------- main
 
 def process(path: Path, out_dir: Path, args, client, location: str | None,
@@ -598,7 +608,7 @@ def process(path: Path, out_dir: Path, args, client, location: str | None,
     else:
         result, served_by = ask_ai(args.backend, client, crop, crop_path, frame, args, context, out_file)
     out_file(".json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-    found.update(result=result, model=served_by,
+    found.update(result=result, model=served_by, location=location_used(args, served_by, location),
                  tagged_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))
 
     if not result.get("is_wildlife"):
@@ -618,7 +628,7 @@ def process(path: Path, out_dir: Path, args, client, location: str | None,
         "Model": served_by,
         "TaggedAt": found["tagged_at"],
         "FocusSource": found["focus_source"],
-        "Location": location,
+        "Location": found["location"],
     })
     log(f"   wrote {sidecar}")
     return found
@@ -720,7 +730,9 @@ class Runner:
                     # read or cropped, so it has no focus source, date or output files.
                     copy = dict(record, id=other["id"], path=str(other["path"].resolve()), reused=True,
                                 identified_from=f"{job['path'].name} (same burst)",
-                                location=other.get("location"), focus_source=None,
+                                location=location_used(self.args, record.get("model"),
+                                                       other.get("location")),
+                                focus_source=None,
                                 date_taken=None, files=[])
                     self.emit(other, copy)
                     log(f"\n== {other['path'].name}: {name}, reused from {job['path'].name} (same burst)", "")
