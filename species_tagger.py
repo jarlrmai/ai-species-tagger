@@ -402,6 +402,14 @@ def _stream_gemini(client, model, contents, config):
 # photo's last progress line, so heartbeat() stays quiet while thoughts are arriving.
 _tls = threading.local()
 _print_lock = threading.Lock()
+_run_started = time.monotonic()   # reset by main(); the clock for elapsed() in the log
+
+
+def elapsed() -> str:
+    """Time since the run started, as [m:ss] (or [h:mm:ss]), for the photo headings in the log."""
+    s = int(time.monotonic() - _run_started)
+    h, m = divmod(s // 60, 60)
+    return f"[{h}:{m:02d}:{s % 60:02d}]" if h else f"[{m}:{s % 60:02d}]"
 
 
 def log(text: str = "", prefix: str | None = None) -> None:
@@ -565,7 +573,7 @@ def process(path: Path, out_dir: Path, args, client, location: str | None,
     `name` is the base for this photo's files in out_dir (default: the file name without its
     extension); it must be unique within the run, since photos run in parallel."""
     name = name or path.stem
-    log(f"\n== {path.name}")
+    log(f"\n== {elapsed()} {path.name}")
     reader = READERS.get(path.suffix.lower())
     if reader is None:
         raise ValueError(f"Unsupported file type {path.suffix}; supported: {', '.join(READERS)}")
@@ -663,10 +671,22 @@ class Runner:
         self.result_dir, self.cancel_file, self.high = result_dir, cancel_file, high
         self.stop = threading.Event()   # a failure the rest of the run would repeat
         self.lock = threading.Lock()
-        self.ok = self.failed = self.reused = 0
+        self.ok = self.failed = self.reused = self.none = 0
+        self.total = 0   # photos in the run, for the status line
 
     def stopping(self) -> bool:
         return self.stop.is_set() or bool(self.cancel_file and self.cancel_file.exists())
+
+    def status(self) -> None:
+        """For the plugin's console, which hides this line and shows it pinned at the top. Only
+        in a plugin run (--jobs), so the command line's output stays as it was."""
+        if not self.result_dir:
+            return
+        with self.lock:
+            counts = (self.ok + self.failed + self.reused, self.total, self.ok, self.reused,
+                      self.failed, self.none)
+        log("#status t={:.1f} done={} total={} ok={} reused={} failed={} none={}".format(
+            time.monotonic() - _run_started, *counts), "")
 
     def emit(self, job: dict, record: dict) -> None:
         if self.result_dir:
@@ -678,8 +698,11 @@ class Runner:
                 self.reused += 1
             elif record["ok"]:
                 self.ok += 1
+                if record.get("result") is not None and not record["result"].get("is_wildlife"):
+                    self.none += 1
             else:
                 self.failed += 1
+        self.status()
 
     def run_one(self, job: dict) -> dict:
         path = job["path"]
@@ -735,7 +758,7 @@ class Runner:
                                 focus_source=None,
                                 date_taken=None, files=[])
                     self.emit(other, copy)
-                    log(f"\n== {other['path'].name}: {name}, reused from {job['path'].name} (same burst)", "")
+                    log(f"\n== {elapsed()} {other['path'].name}: {name}, reused from {job['path'].name} (same burst)", "")
                 return
 
     def run(self, jobs: list[dict]) -> None:
@@ -745,6 +768,7 @@ class Runner:
             key = job.get("burst")
             bursts.setdefault(("b", key) if key is not None else ("p", job["id"]), []).append(job)
         print(f"{len(jobs)} photo(s), up to {self.workers} at a time")
+        self.status()
         with ThreadPoolExecutor(max_workers=self.workers) as pool:
             futures = [pool.submit(self.run_burst, b) for b in bursts.values()]
             try:
@@ -854,6 +878,8 @@ def main() -> int:
                     help="JSON job file listing the photos, each with its own location and burst, and "
                          "a folder for one result file per photo (used by the Lightroom plugin)")
     args = ap.parse_args()
+    global _run_started
+    _run_started = time.monotonic()
 
     # Output may be redirected to a log file, where Windows defaults to cp1252 and would fail on
     # names like "Pūkeko".
@@ -885,6 +911,7 @@ def main() -> int:
     runner = Runner(args, None, max(1, min(args.workers, len(jobs))), result_dir,
                     Path(spec["cancel_file"]) if spec.get("cancel_file") else None,
                     spec.get("high_threshold"))
+    runner.total = len(jobs)
 
     try:
         runner.client = make_client(args)
@@ -899,7 +926,7 @@ def main() -> int:
     not_run = len(jobs) - runner.ok - runner.failed - runner.reused
     print(f"\nDone: {runner.ok} ok, {runner.failed} failed"
           + (f", {runner.reused} reused from the same burst" if runner.reused else "")
-          + (f", {not_run} not started" if not_run else "") + ".")
+          + (f", {not_run} not started" if not_run else "") + f". Total time {elapsed()[1:-1]}.")
     return 1 if runner.failed or not_run else 0
 
 

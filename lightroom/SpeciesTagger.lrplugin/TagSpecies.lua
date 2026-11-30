@@ -123,25 +123,121 @@ local CONSOLE_END = '### AI Species Tagger: run finished ###'
 -- console.ps1: follow the log, colour failures and the model's thoughts, and close 10 seconds
 -- after the end marker. A script file avoids quoting a long command through cmd /c. With several
 -- photos at once, each indented line has the photo's [tag] after the indent.
+-- The script's "#status" lines aren't shown; they feed a status bar pinned to the top row (a VT
+-- scroll region keeps the log scrolling below it), with a clock that ticks between lines. The
+-- log is read in a loop rather than with Get-Content -Wait, which only acts on new lines.
+-- No '%' in here except the two %s: the text goes through string.format.
 local CONSOLE_SCRIPT = [=[
 $Host.UI.RawUI.WindowTitle = 'AI Species Tagger'
-Get-Content -LiteralPath '%s' -Wait -Encoding UTF8 | ForEach-Object {
-    if ($_ -eq '%s') {
-        Write-Host ''
-        Write-Host 'Run finished. This window closes in 10 seconds.' -ForegroundColor Green
-        Start-Sleep -Seconds 10
-        exit
+$logPath = '%s'
+$endMarker = '%s'
+$E = [char]27
+
+# Windows PowerShell doesn't always turn on VT escape codes for its window.
+try {
+    Add-Type -Namespace AST -Name Con -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern System.IntPtr GetStdHandle(int h);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(System.IntPtr h, out int m);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(System.IntPtr h, int m);
+'@
+    $h = [AST.Con]::GetStdHandle(-11)
+    $m = 0
+    if ([AST.Con]::GetConsoleMode($h, [ref]$m)) { [void][AST.Con]::SetConsoleMode($h, $m -bor 4) }
+} catch {}
+
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$stat = $null       # the last #status line, as a hashtable
+$statAt = 0.0       # $clock seconds when it arrived
+$height = 0         # window height the scroll region was set for
+$finalEl = $null    # elapsed time, frozen once the run ends
+
+function Format-Time($s) {
+    $s = [int][math]::Floor([math]::Max(0, $s))
+    $hh = [math]::Floor($s / 3600)
+    $mm = [math]::Floor(($s - $hh * 3600) / 60)
+    $ss = $s - $hh * 3600 - $mm * 60
+    if ($hh -gt 0) { '{0}:{1:00}:{2:00}' -f $hh, $mm, $ss } else { '{0}:{1:00}' -f $mm, $ss }
+}
+
+function Show-Status {
+    $w = [Console]::WindowWidth
+    $hgt = [Console]::WindowHeight
+    if ($hgt -ne $script:height) {
+        # Log lines scroll in rows 2 to the bottom; row 1 is the status bar.
+        if ($script:height -eq 0) { [Console]::Write("$E[2J$E[2;$($hgt)r$E[2;1H") }
+        else { [Console]::Write("$E[2;$($hgt)r$E[$($hgt);1H") }
+        $script:height = $hgt
     }
-    if ($_ -match 'FAILED|Traceback|Error') { Write-Host $_ -ForegroundColor Red }
-    elseif ($_ -match '^   (\[[^\]]*\] )?\| ') { Write-Host $_ -ForegroundColor DarkCyan }
-    elseif ($_ -match '^== ') { Write-Host $_ -ForegroundColor Yellow }
-    else { Write-Host $_ }
+    $now = $clock.Elapsed.TotalSeconds
+    $el = if ($script:finalEl -ne $null) { $script:finalEl }
+          elseif ($script:stat) { $script:stat.t + $now - $script:statAt } else { $now }
+    if ($script:stat) {
+        $st = $script:stat
+        $text = " $($st.done) of $($st.total) done   ok $($st.ok)   no wildlife $($st.none)   " +
+                "reused $($st.reused)   failed $($st.failed)   elapsed $(Format-Time $el)"
+        if ($st.done -gt 0 -and $st.done -lt $st.total -and $script:finalEl -eq $null) {
+            $left = $st.t / $st.done * ($st.total - $st.done) - ($el - $st.t)
+            $text += "   about $(Format-Time $left) left"
+        }
+    } else {
+        $text = " Starting...   elapsed $(Format-Time $el)"
+    }
+    if ($script:finalEl -ne $null) { $text += "   finished" }
+    $text = $text.PadRight($w - 1).Substring(0, [math]::Max(0, $w - 1))
+    [Console]::Write("${E}7$E[1;1H$E[7m$text$E[0m${E}8")
+}
+
+$fs = New-Object IO.FileStream($logPath, [IO.FileMode]::Open, [IO.FileAccess]::Read,
+    [IO.FileShare]'ReadWrite, Delete')
+$reader = New-Object IO.StreamReader($fs, [Text.Encoding]::UTF8)
+$buf = ''
+$drawn = -1
+while ($true) {
+    $chunk = $reader.ReadToEnd()
+    if ($chunk) {
+        $buf += $chunk
+        $lines = $buf -split "`n"
+        $buf = $lines[$lines.Count - 1]   # a line still being written
+        for ($i = 0; $i -lt $lines.Count - 1; $i++) {
+            $line = $lines[$i].TrimEnd("`r")
+            if ($line -eq $endMarker) {
+                $finalEl = if ($stat) { $stat.t + $clock.Elapsed.TotalSeconds - $statAt } else { $clock.Elapsed.TotalSeconds }
+                Show-Status
+                Write-Host ''
+                Write-Host 'Run finished. This window closes in 10 seconds.' -ForegroundColor Green
+                Start-Sleep -Seconds 10
+                exit
+            }
+            if ($line -match '^#status (.*)') {
+                $new = @{}
+                foreach ($kv in ($matches[1] -split ' ')) {
+                    $k, $v = $kv -split '=', 2
+                    $new[$k] = [double]$v
+                }
+                $stat = $new
+                $statAt = $clock.Elapsed.TotalSeconds
+                Show-Status
+                continue
+            }
+            if ($line -match 'FAILED|Traceback|Error') { Write-Host $line -ForegroundColor Red }
+            elseif ($line -match '^   (\[[^\]]*\] )?\| ') { Write-Host $line -ForegroundColor DarkCyan }
+            elseif ($line -match '^== ') { Write-Host $line -ForegroundColor Yellow }
+            else { Write-Host $line }
+        }
+    } else {
+        Start-Sleep -Milliseconds 200
+    }
+    $sec = [int][math]::Floor($clock.Elapsed.TotalSeconds)
+    if ($sec -ne $drawn -or [Console]::WindowHeight -ne $height) {
+        $drawn = $sec
+        Show-Status
+    }
 }
 ]=]
 
 -- Opens a PowerShell window that follows this run's log as it's written.
 local function openConsole(workDir, logPath)
-	local f = io.open(logPath, 'ab')   -- Get-Content -Wait needs the file to exist
+	local f = io.open(logPath, 'ab')   -- the console opens it for reading, so it must exist
 	if f then
 		f:close()
 	end
@@ -611,6 +707,16 @@ local function summary(stats, workDir)
 			lines[#lines + 1] = "  ..."
 		end
 	end
+	if stats.seconds then
+		local s = math.floor(stats.seconds + 0.5)
+		local text = s >= 3600
+			and string.format("%d h %02d m %02d s", math.floor(s / 3600), math.floor(s / 60) % 60, s % 60)
+			or string.format("%d m %02d s", math.floor(s / 60), s % 60)
+		if stats.processed > 0 then
+			text = text .. string.format("  (%.1f s per photo)", stats.seconds / stats.processed)
+		end
+		lines[#lines + 1] = "\nTotal time: " .. text
+	end
 	lines[#lines + 1] = "\nPython output: " .. LrPathUtils.child(workDir, 'python.log')
 	return table.concat(lines, "\n")
 end
@@ -718,8 +824,9 @@ local function tagSpecies(context)
 		options.skipTagged = false   -- this run only; the remembered setting is unchanged
 	end
 
+	local startedAt = LrDate.currentTime()   -- after the options dialog: time spent working only
 	local stats = { high = 0, medium = 0, low = 0, none = 0, skippedTagged = 0, missing = 0,
-		reused = 0, notStarted = 0, failed = {}, canceled = false }
+		reused = 0, notStarted = 0, processed = 0, failed = {}, canceled = false }
 
 	local work = {}
 	for _, c in ipairs(candidates) do
@@ -868,6 +975,7 @@ local function tagSpecies(context)
 			end
 		end
 		progress:done()
+		stats.processed = done
 
 		for i, c in ipairs(work) do
 			if not seen[tostring(i)] then
@@ -883,6 +991,10 @@ local function tagSpecies(context)
 		end
 	end
 	flush(catalog, pending, keywords, prefs, stats, outDir)
+	if #work > 0 then
+		stats.seconds = LrDate.currentTime() - startedAt
+		logger:info(string.format('Run took %.0f s for %d photo(s)', stats.seconds, stats.processed))
+	end
 
 	if options.showConsole and #work > 0 then
 		endConsole(logPath)   -- now, not after the dialog below is dismissed
