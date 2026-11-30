@@ -7,6 +7,13 @@ of that. Run this once per trip or region; tagging itself then stays offline.
   python make_species_list.py --place "Costa Rica" --taxon Aves -o costa_rica_birds.csv
   python make_species_list.py --lat 10.5 --lng -85.4 --radius 100 -o guanacaste.csv
 
+Common names are British English by default (--locale en-GB), using the place's own names where
+iNaturalist has them: Black-necked Grebe and Great Northern Diver rather than Eared Grebe and
+Common Loon. To refresh the names in a list you've edited by hand, keeping its rows and extra
+columns:
+
+  python make_species_list.py --place "United Kingdom" --update species_lists/uk_wildlife.csv
+
 This sends the place (or coordinates) to the public iNaturalist API (api.inaturalist.org).
 """
 
@@ -51,6 +58,44 @@ def find_taxon(query: str) -> tuple[int, str]:
     return taxon["id"], f"{taxon['name']} ({taxon.get('preferred_common_name') or taxon['rank']})"
 
 
+def update_names(path: Path, params: dict) -> int:
+    """Replace the common_name column of an existing list with the names iNaturalist gives now
+    (in params' locale and place), leaving its rows, counts and other columns as they are."""
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        rows = list(csv.reader(fh))
+    header = rows[0]
+    sci, common = header.index("scientific_name"), header.index("common_name")
+    wanted = {r[sci] for r in rows[1:] if r}
+    names: dict[str, str] = {}
+    page = 1
+    while wanted - names.keys():   # most counted first, so a list of common species stops early
+        data = get("observations/species_counts", page=page, **params)
+        for r in data["results"]:
+            t = r["taxon"]
+            if t["name"] in wanted and t.get("preferred_common_name"):
+                names[t["name"]] = t["preferred_common_name"]
+        total = data["total_results"]
+        print(f"  page {page}: {min(page * PER_PAGE, total)} of {total} taxa, "
+              f"{len(names)} of {len(wanted)} species named")
+        if page * PER_PAGE >= total or not data["results"]:
+            break
+        page += 1
+        time.sleep(PAUSE)
+
+    changed = 0
+    for r in rows[1:]:
+        if r and r[sci] in names and r[common] != names[r[sci]]:
+            print(f"  {r[sci]}: {r[common]} -> {names[r[sci]]}")
+            r[common] = names[r[sci]]
+            changed += 1
+    for name in sorted(wanted - names.keys()):
+        print(f"  {name}: not found, name left as it was")
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        csv.writer(fh).writerows(rows)
+    print(f"Renamed {changed} species in {path}")
+    return 0
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     where = ap.add_mutually_exclusive_group(required=True)
@@ -61,14 +106,21 @@ def main() -> int:
     ap.add_argument("--taxon", help='limit to a group, e.g. "Aves", "Mammalia", "Lepidoptera"')
     ap.add_argument("--min-obs", type=int, default=1,
                     help="leave out species with fewer research-grade observations (default 1)")
-    ap.add_argument("-o", "--out", type=Path, required=True, help="CSV to write")
+    ap.add_argument("--locale", default="en-GB",
+                    help="language for common names (default en-GB); with --place, that place's own "
+                         "names are preferred where iNaturalist has them")
+    out = ap.add_mutually_exclusive_group(required=True)
+    out.add_argument("-o", "--out", type=Path, help="CSV to write")
+    out.add_argument("--update", type=Path,
+                     help="instead of a new list, refresh the common names in this one in place")
     args = ap.parse_args()
     if args.lat is not None and args.lng is None:
         ap.error("--lat needs --lng")
 
-    params = {"quality_grade": "research", "per_page": PER_PAGE}
+    params = {"quality_grade": "research", "per_page": PER_PAGE, "locale": args.locale}
     if args.place:
         params["place_id"], name = find_place(args.place)
+        params["preferred_place_id"] = params["place_id"]
         print(f"Place: {name} (id {params['place_id']})")
         time.sleep(PAUSE)
     else:
@@ -77,6 +129,8 @@ def main() -> int:
         params["taxon_id"], name = find_taxon(args.taxon)
         print(f"Taxon: {name} (id {params['taxon_id']})")
         time.sleep(PAUSE)
+    if args.update:
+        return update_names(args.update, params)
 
     rows, page = [], 1
     while True:
