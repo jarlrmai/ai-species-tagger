@@ -80,7 +80,9 @@ IOC World Bird List).
 - If you can't separate two similar species from what is visible, give the lowest rank you are \
 sure of (e.g. genus) and list the candidates in alternatives.
 - confidence is your probability (0 to 1) that the named taxon is correct.
-- notes: one or two sentences naming the field marks you used.
+- notes: one or two sentences naming the field marks you used. If the subject is visibly \
+pooping (e.g. a bird caught mid-dropping), say so in notes too. Don't guess: only when it's \
+clearly in the frame.
 - If there is no animal or plant subject, set is_wildlife to false and leave names empty.
 - If a location or date is given, use range and season to separate look-alike species. \
 Treat the location as reliable, but don't let it outweigh clear field marks: vagrants happen, \
