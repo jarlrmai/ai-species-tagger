@@ -70,8 +70,9 @@ runs in real Lightroom may still turn up rough edges.
        common name changed too (Greater Whitethroat: `Curruca communis`, BioCLIP's
        `Sylvia communis`, "Common whitethroat"). A species left out can never be the answer:
        until this was set, every Greater Whitethroat came out as Lesser.
-     - `lookalike`: species with the same value (e.g. `whitethroat` on both whitethroats) are
-       ones BioCLIP mixes up even on clear photos, often with a high score. When it names one,
+     - `lookalike`: species with the same value (e.g. `whitethroat` on both whitethroats, or
+       `asio owl` on Short-eared and Long-eared Owl) are ones BioCLIP mixes up even on clear
+       photos, often with a high score. When it names one,
        the photo always goes to the AI fallback, told which look-alikes to decide between. With
        no fallback, BioCLIP's answer is kept with its confidence cut to 0.49, so it's flagged
        Low (`_check`) and not reused across a burst.
@@ -126,7 +127,10 @@ which also works in Develop). The dialog asks for:
 - **Show live console**: opens a PowerShell window that follows the script's output as it runs:
   AF point, crop, which model is being asked, a "still waiting" line every 10 seconds of silence,
   the model's thought summaries as they arrive (Gemini), then the result or the full error.
-  It closes by itself 10 seconds after the run ends, whether it succeeded or failed.
+  Each photo's heading shows the time since the run started, and a bar pinned at the top shows
+  the counts so far (done, ok, reused, failed) and a running clock. At the end it lists the
+  species found, with how many photos each. It closes by itself 10 seconds after the run ends,
+  whether it succeeded or failed.
 
 Files other than CR2, CR3 and DNG, virtual copies and offline files are skipped. One run of the script
 handles all the photos, working on 4 at a time (**At once** in Plug-in Manager; 1 to 8). Bursts
@@ -149,10 +153,14 @@ For each photo, straight into the catalogue (no XMP sidecars):
 - **Species > _check** as well, when the confidence is below the "flag below" threshold (0.7)
 - plugin fields: species, scientific name, rank, confidence, confidence band
   (high/medium/low/no wildlife), notes, alternatives, location used, crop source, model and time.
+  The AI backends' notes give the field marks, and say so when the subject is visibly pooping,
+  so you can find those shots by searching the notes.
   When BioCLIP's own answer is kept, "location used" holds the species list's file name (e.g.
   `uk_wildlife.csv`) instead, since BioCLIP ignores the location; it is blank with no list.
   They're shown in the **AI Species** Metadata panel preset, and confidence band works in smart
-  collections, e.g. "Confidence band is Low" to review the uncertain ones.
+  collections, e.g. "Confidence band is Low" to review the uncertain ones. Lightroom limits a
+  searchable field to 511 bytes, so longer text (usually the notes) is cut to fit and ends in
+  "…".
 
 If you tag a photo again, the previous species keyword and `_check` are replaced. Keywords you
 added yourself are left alone. Results are saved to the catalogue every 10 photos, and each save
