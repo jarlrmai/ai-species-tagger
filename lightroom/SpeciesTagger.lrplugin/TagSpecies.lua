@@ -496,6 +496,22 @@ local function nonEmpty(s)
 	return s ~= '' and s or nil
 end
 
+-- Lightroom refuses a searchable field's value longer than 511 bytes ("searchable string
+-- length" error), which long AI notes can reach. Cuts it to fit, on a UTF-8 character boundary,
+-- ending with an ellipsis.
+local MAX_SEARCHABLE = 511
+local function fitSearchable(s)
+	if s == nil or #s <= MAX_SEARCHABLE then
+		return s
+	end
+	local cut = MAX_SEARCHABLE - 3   -- room for the 3-byte ellipsis
+	while cut > 0 and string.byte(s, cut + 1) and string.byte(s, cut + 1) >= 0x80
+			and string.byte(s, cut + 1) < 0xC0 do
+		cut = cut - 1   -- don't split a multi-byte character
+	end
+	return trim(string.sub(s, 1, cut)) .. '\226\128\166'
+end
+
 -- Prepare everything that needs reads or its own transactions, then apply all items in one
 -- write transaction (one Undo step per batch).
 local function flush(catalog, pending, keywords, prefs, stats, outDir)
@@ -541,7 +557,11 @@ local function flush(catalog, pending, keywords, prefs, stats, outDir)
 			end
 
 			local function set(id, value)
-				photo:setPropertyForPlugin(_PLUGIN, id, nonEmpty(value))
+				local v = nonEmpty(value)
+				if type(v) == 'string' then
+					v = fitSearchable(v)
+				end
+				photo:setPropertyForPlugin(_PLUGIN, id, v)
 			end
 			set('commonName', item.keywordName)
 			set('scientificName', r.is_wildlife and r.scientific_name or nil)
