@@ -721,8 +721,6 @@ Coccyzus ferrugineus,Cocos Cuckoo,15
 Numenius americanus,Long-billed Curlew,15
 Botaurus lentiginosus,American Bittern,15
 Hydroprogne caspia,Caspian Tern,15
-Crotophaga major,Greater Ani,14
-Larosterna inca,Inca Tern,14
 Sporophila schistacea,Slate-colored Seedeater,14
 Tyrannus dominicensis,Gray Kingbird,14
 Onychoprion anaethetus,Bridled Tern,14
@@ -730,30 +728,22 @@ Geothlypis tolmiei,MacGillivray's Warbler,14
 Rufirallus schomburgkii,Ocellated Crake,14
 Larus smithsonianus,American Herring Gull,14
 Aramides axillaris,Rufous-necked Wood-Rail,13
-Pluvialis fulva,Pacific Golden-Plover,13
 Amaurospiza concolor,Blue Seedeater,13
 Heterospingus rubrifrons,Sulphur-rumped Tanager,13
 Progne subis,Purple Martin,13
 Platyrinchus cancrominus,Stub-tailed Spadebill,13
 Setophaga striata,Blackpoll Warbler,13
-Lonchura malacca,Tricolored Munia,13
 Hydrobates tethys,Wedge-rumped Storm-Petrel,13
 Anarhynchus nivosus,Snowy Plover,13
-Sula variegata,Peruvian Booby,12
 Limnodromus scolopaceus,Long-billed Dowitcher,12
-Larus heermanni,Heermann's Gull,12
 Xema sabini,Sabine's Gull,12
-Recurvirostra americana,American Avocet,12
 Aythya collaris,Ring-necked Duck,12
 Pachyramphus albogriseus,Black-and-white Becard,12
 Catharus fuscescens,Veery,12
-Ara ararauna,Blue-and-yellow Macaw,12
 Vermivora cyanoptera,Blue-winged Warbler,12
 Setophaga americana,Northern Parula,12
 Setophaga palmarum,Palm Warbler,12
-Antigone canadensis,Sandhill Crane,12
 Nomonyx dominicus,Masked Duck,11
-Chondestes grammacus,Lark Sparrow,11
 Phylloscartes superciliaris,Rufous-browed Tyrannulet,11
 Ornithion semiflavum,Yellow-bellied Tyrannulet,11
 Chordeiles minor,Common Nighthawk,11
@@ -773,131 +763,35 @@ Myiobius atricaudus,Black-tailed Flycatcher,10
 Spizaetus melanoleucus,Black-and-white Hawk-Eagle,10
 Tolmomyias flavotectus,Yellow-winged Flatbill,10
 Odontophorus melanotis,Black-eared Wood-Quail,9
-Larus occidentalis,Western Gull,9
-Stercorarius pomarinus,Pomarine Jaeger,9
-Anser cygnoides,Swan Goose,9
-Geothlypis trichas,Common Yellowthroat,9
 Empidonax traillii,Willow Flycatcher,9
 Empidonax alnorum,Alder Flycatcher,9
 Ornithion brunneicapillus,Brown-capped Tyrannulet,9
-Vireo solitarius,Blue-headed Vireo,9
 Lurocalis semitorquatus,Short-tailed Nighthawk,9
-Puffinus subalaris,Galapagos Shearwater,9
-Setophaga occidentalis,Hermit Warbler,9
-Calidris subruficollis,Buff-breasted Sandpiper,9
 Clibanornis rubiginosus,Ruddy Foliage-gleaner,9
-Ardenna grisea,Sooty Shearwater,9
-Philohydor lictor,Lesser Kiskadee,9
-Calidris canutus,Red Knot,8
-Stercorarius parasiticus,Parasitic Jaeger,8
 Chaetura pelagica,Chimney Swift,8
-Anas acuta,Northern Pintail,8
-Anas bahamensis,White-cheeked Pintail,8
-Anser albifrons,Greater White-fronted Goose,8
-Ramphocelus dimidiatus,Crimson-backed Tanager,8
-Tachycineta bicolor,Tree Swallow,8
-Phalaropus fulicarius,Red Phalarope,8
-Setophaga caerulescens,Black-throated Blue Warbler,8
-Ardenna gravis,Great Shearwater,8
-Ardenna pacifica,Wedge-tailed Shearwater,8
-Mareca americana,American Wigeon,8
-Spatula cyanoptera,Cinnamon Teal,8
-Calidris fuscicollis,White-rumped Sandpiper,7
-Phalaropus lobatus,Red-necked Phalarope,7
 Cypseloides cryptus,White-chinned Swift,7
-Petrochelidon fulva,Cave Swallow,7
-Amazona ochrocephala,Yellow-crowned Amazon,7
 Geranoaetus albicaudatus,White-tailed Hawk,7
 Rallus longirostris,Mangrove Rail,7
-Ardenna creatopus,Pink-footed Shearwater,7
 Nesotriccus murinus,Mouse-colored Tyrannulet,7
 Laterallus exilis,Gray-breasted Crake,6
 Rhynchortyx cinctus,Tawny-faced Quail,6
-Coccyzus melacoryphus,Dark-billed Cuckoo,6
 Geotrygon violacea,Violaceous Quail-Dove,6
-Larus delawarensis,Ring-billed Gull,6
-Aythya marila,Greater Scaup,6
-Spizella passerina,Chipping Sparrow,6
-Sicalis flaveola,Saffron Finch,6
-Xanthocephalus xanthocephalus,Yellow-headed Blackbird,6
 Dysithamnus puncticeps,Spot-crowned Antvireo,6
 Leptopogon amaurocephalus,Sepia-capped Flycatcher,6
-Machetornis rixosa,Cattle Tyrant,6
 Peucaea botterii,Botteri's Sparrow,6
-Pseudobulweria rostrata,Tahiti Petrel,6
-Setophaga discolor,Prairie Warbler,6
-Leiothlypis ruficapilla,Nashville Warbler,6
 Dendroma rufa,Buff-fronted Foliage-gleaner,6
-Pelecanus erythrorhynchos,American White Pelican,5
-Sterna forsteri,Forster's Tern,5
 Accipiter poliogaster,Gray-bellied Hawk,5
 Laniocera rufescens,Speckled Mourner,5
-Passerculus sandwichensis,Savannah Sparrow,5
-Dolichonyx oryzivorus,Bobolink,5
 Dendrocolaptes picumnus,Black-banded Woodcreeper,5
 Nesotriccus ridgwayi,Cocos Flycatcher,5
-Vireo gilvus,Eastern Warbling Vireo,5
 Touit costaricensis,Red-fronted Parrotlet,5
-Melopsittacus undulatus,Budgerigar,5
-Chroicocephalus philadelphia,Bonaparte's Gull,5
-Onychoprion fuscatus,Sooty Tern,5
-Hydrobates microsoma,Least Storm-Petrel,5
-Coturnix japonica,Japanese Quail,4
-Limosa haemastica,Hudsonian Godwit,4
 Micrastur mirandollei,Slaty-backed Forest-Falcon,4
-Anas crecca,Green-winged Teal,4
 Formicarius nigricapillus,Black-capped Antthrush,4
-Icterus bullockii,Bullock's Oriole,4
 Nyctiphrynus ocellatus,Ocellated Poorwill,4
-Alopochen aegyptiaca,Egyptian Goose,4
-Procellaria conspicillata,Spectacled Petrel,4
-Sternula superciliaris,Yellow-billed Tern,4
-Antrostomus vociferus,Eastern Whip-poor-will,4
 Antrostomus rufus,Rufous Nightjar,4
 Hydropsalis cayennensis,White-tailed Nightjar,4
-Calidris pugnax,Ruff,4
 Chlorestes candida,White-bellied Emerald,4
-Puffinus puffinus,Manx Shearwater,3
-Larus fuscus,Lesser Black-backed Gull,3
-Charadrius melodus,Piping Plover,3
-Mergus serrator,Red-breasted Merganser,3
 Formicarius rufipectus,Rufous-breasted Antthrush,3
-Zonotrichia leucophrys,White-crowned Sparrow,3
-Tachycineta thalassina,Violet-green Swallow,3
-Empidonax minimus,Least Flycatcher,3
-Vireo griseus,White-eyed Vireo,3
 Euchrepomis callinota,Rufous-rumped Antwren,3
-Oressochen jubatus,Orinoco Goose,3
-Hydrobates melania,Black Storm-Petrel,3
-Hydrobates castro,Band-rumped Storm-Petrel,3
-Sterna paradisaea,Arctic Tern,2
-Stercorarius longicaudus,Long-tailed Jaeger,2
-Creagrus furcatus,Swallow-tailed Gull,2
-Aythya ferina,Common Pochard,2
-Aythya americana,Redhead,2
 Pittasoma michleri,Black-crowned Antpitta,2
-Spizella pallida,Clay-colored Sparrow,2
-Nymphicus hollandicus,Cockatiel,2
 Antrostomus ridgwayi,Buff-collared Nightjar,2
-Puffinus lherminieri,Sargasso Shearwater,2
-Hydrobates markhami,Markham's Storm-Petrel,2
-Hydrobates leucorhous,Leach's Storm-Petrel,2
-Procellaria parkinsoni,Black Petrel,1
-Larus marinus,Great Black-backed Gull,1
-Larus dominicanus,Kelp Gull,1
-Rissa tridactyla,Black-legged Kittiwake,1
-Anous minutus,Black Noddy,1
-Syrigma sibilatrix,Whistling Heron,1
-Harpia harpyja,Harpy Eagle,1
-Morphnus guianensis,Crested Eagle,1
-Panyptila sanctihieronymi,Great Swallow-tailed Swift,1
-Anser anser,Greylag Goose,1
-Ramphocelus flammigerus,Flame-rumped Tanager,1
-Myiobius villosus,Tawny-breasted Flycatcher,1
-Vireo altiloquus,Black-whiskered Vireo,1
-Myiopsitta monachus,Monk Parakeet,1
-Sternula antillarum,Least Tern,1
-Aratinga solstitialis,Sun Parakeet,1
-Ardenna carneipes,Flesh-footed Shearwater,1
-Chloebia gouldiae,Gouldian Finch,1
-Saucerottia cyanura,Blue-tailed Hummingbird,1
