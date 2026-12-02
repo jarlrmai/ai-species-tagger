@@ -565,6 +565,7 @@ local function flush(catalog, pending, keywords, prefs, stats, outDir)
 			end
 			set('commonName', item.keywordName)
 			set('scientificName', r.is_wildlife and r.scientific_name or nil)
+			set('group', r.is_wildlife and r.group or nil)   -- nil clears one from an earlier run
 			set('rank', r.is_wildlife and r.rank or nil)
 			set('confidence', r.is_wildlife and string.format('%.2f', tonumber(r.confidence) or 0) or nil)
 			set('confidenceBand', item.band)

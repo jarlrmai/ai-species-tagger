@@ -239,11 +239,18 @@ class BioclipIdentifier:
                         if p >= MIN_ALTERNATIVE][:MAX_ALTERNATIVES]
         scores = ", ".join(f"{species_entry(e)['common_name']} {p:.2f}" for k, (p, e) in enumerate(ranked[:3])
                            if k == 0 or p >= MIN_ALTERNATIVE)
+        # BioCLIP's lineage of the best species, for the everyday group (species_groups.py). For
+        # snakes and lizards it's shifted one place (class "Squamata", no order); the group
+        # lookup goes by family first, so that doesn't matter.
+        lineage = best[0] if rank != "unknown" else ["", "", "", "", ""]
         return {
             "is_wildlife": True,
             "common_name": named["common_name"],
             "scientific_name": named["scientific_name"],
             "rank": rank,
+            "class": lineage[2] or "",
+            "order": lineage[3] or "",
+            "family": lineage[4] or "",
             "confidence": round(conf, 3),
             "notes": f"BioCLIP 2 scores (no field-mark reasoning): {scores}{self.filter_note}.{group_note}",
             "alternatives": alternatives,

@@ -2,12 +2,16 @@
 -- Bump schemaVersion whenever a field is added, removed or changed, or Lightroom ignores it.
 
 return {
-	schemaVersion = 2,   -- 2: identifiedFrom
+	-- 2: identifiedFrom; 3: notes and alternatives editable (so they can be copied); 4: group
+	schemaVersion = 4,
 
 	metadataFieldsForPhotos = {
 		{ id = 'commonName', title = "Species", dataType = 'string',
 		  searchable = true, browsable = true, readOnly = true },
 		{ id = 'scientificName', title = "Scientific name", dataType = 'string',
+		  searchable = true, browsable = true, readOnly = true },
+		-- Everyday group (Owls, Warblers, Waders...), for smart collections and the Library filter.
+		{ id = 'group', title = "Group", dataType = 'string',
 		  searchable = true, browsable = true, readOnly = true },
 		{ id = 'rank', title = "Rank", dataType = 'string',
 		  searchable = true, browsable = true, readOnly = true },
@@ -23,8 +27,10 @@ return {
 			  { value = 'low', title = "Low" },
 			  { value = 'none', title = "No wildlife found" },
 		  } },
-		{ id = 'notes', title = "AI notes", dataType = 'string', searchable = true, readOnly = true },
-		{ id = 'alternatives', title = "Alternatives", dataType = 'string', searchable = true, readOnly = true },
+		-- Not read-only: Lightroom only lets you select and copy text from an editable field.
+		-- Edits here are harmless (the plugin never reads these back) and are replaced on retag.
+		{ id = 'notes', title = "AI notes", dataType = 'string', searchable = true },
+		{ id = 'alternatives', title = "Alternatives", dataType = 'string', searchable = true },
 		{ id = 'location', title = "Location used", dataType = 'string', searchable = true, readOnly = true },
 		{ id = 'focusSource', title = "Crop centred on", dataType = 'string', readOnly = true },
 		-- Set when the ID was reused from another frame of the same burst (no AI call of its own).

@@ -50,6 +50,7 @@ from PIL import Image, ImageDraw
 import cr2
 import cr3
 import dng
+import species_groups
 import xmp_sidecar
 
 # Raw formats this script reads, by extension. DNG AF points come from Canon maker notes the
@@ -80,6 +81,9 @@ Rules:
 IOC World Bird List).
 - If you can't separate two similar species from what is visible, give the lowest rank you are \
 sure of (e.g. genus) and list the candidates in alternatives.
+- class, order and family: the scientific names of the taxon's class, order and family \
+(e.g. Aves, Strigiformes, Tytonidae), for birds as in the IOC list. A genus or family ID still \
+has these; leave one empty only when you named something above it.
 - confidence is your probability (0 to 1) that the named taxon is correct.
 - notes: one or two sentences naming the field marks you used. If the subject is visibly \
 pooping (e.g. a bird caught mid-dropping), say so in notes too. Don't guess: only when it's \
@@ -106,6 +110,10 @@ RESULT_SCHEMA = {
         "common_name": {"type": "string"},
         "scientific_name": {"type": "string"},
         "rank": {"type": "string", "enum": ["subspecies", "species", "genus", "family", "order", "unknown"]},
+        # Scientific names, for the everyday group (species_groups.py).
+        "class": {"type": "string"},
+        "order": {"type": "string"},
+        "family": {"type": "string"},
         "confidence": {"type": "number"},
         "notes": {"type": "string"},
         "alternatives": {
@@ -121,7 +129,8 @@ RESULT_SCHEMA = {
             },
         },
     },
-    "required": ["is_wildlife", "common_name", "scientific_name", "rank", "confidence", "notes", "alternatives"],
+    "required": ["is_wildlife", "common_name", "scientific_name", "rank", "class", "order", "family",
+                 "confidence", "notes", "alternatives"],
     "additionalProperties": False,
 }
 
@@ -635,6 +644,7 @@ def process(path: Path, out_dir: Path, args, client, location: str | None,
         result, served_by = identify_bioclip(client, crop, crop_path, frame, args, context, out_file)
     else:
         result, served_by = ask_ai(args.backend, client, crop, crop_path, frame, args, context, out_file)
+    result["group"] = species_groups.group_for(result)
     out_file(".json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     found.update(result=result, model=served_by, location=location_used(args, served_by, location),
                  tagged_at=datetime.now(timezone.utc).isoformat(timespec="seconds"))

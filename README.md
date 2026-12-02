@@ -151,8 +151,13 @@ For each photo, straight into the catalogue (no XMP sidecars):
 - the keyword **Species > \<common name\>**, created if needed, with the scientific name as its
   synonym
 - **Species > _check** as well, when the confidence is below the "flag below" threshold (0.7)
-- plugin fields: species, scientific name, rank, confidence, confidence band
+- plugin fields: species, scientific name, group, rank, confidence, confidence band
   (high/medium/low/no wildlife), notes, alternatives, location used, crop source, model and time.
+  The group is an everyday one (Owls, Warblers, Tits, Waders, Wildfowl, Butterflies...), from the
+  species' family as BioCLIP or the AI gives it, so Barn Owl and Long-eared Owl are both Owls.
+  It's browsable and works in smart collections ("Group is Owls"). The table is in
+  `species_groups.py`; photos tagged before it existed have no group until they're tagged again.
+  Notes and alternatives are editable fields only so their text can be selected and copied.
   The AI backends' notes give the field marks, and say so when the subject is visibly pooping,
   so you can find those shots by searching the notes.
   When BioCLIP's own answer is kept, "location used" holds the species list's file name (e.g.
@@ -237,7 +242,7 @@ fails. `--jobs FILE` takes the photos from a job file instead (the plugin uses t
 | `<name>.xmp` (beside the CR3 or CR2) | keywords + species fields |
 
 The sidecar gets `dc:subject` keywords (common and scientific name), `lr:hierarchicalSubject`
-`Species|<common name>`, and `aitag:*` fields (names, rank, confidence, notes, alternatives,
+`Species|<common name>`, and `aitag:*` fields (names, group, rank, confidence, notes, alternatives,
 model, time). An existing sidecar is merged into, and the original is copied once to
 `<name>.xmp.bak`. The raw file itself is never modified. No sidecar is written
 for a DNG: Lightroom reads a DNG's metadata from inside the file and ignores sidecars.

@@ -107,6 +107,7 @@ def write_species(raw_path: Path, result: dict, extra: dict[str, str]) -> Path:
         "CommonName": common,
         "ScientificName": scientific,
         "TaxonRank": result.get("rank"),
+        "Group": result.get("group"),
         "Confidence": f"{float(result.get('confidence', 0)):.2f}",
         "Notes": result.get("notes"),
         "Alternatives": "; ".join(

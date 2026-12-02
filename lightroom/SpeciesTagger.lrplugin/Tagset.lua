@@ -13,6 +13,7 @@ return {
 			{ 'com.adobe.label', label = "AI Species Tagger" },
 			P .. 'commonName',
 			P .. 'scientificName',
+			P .. 'group',
 			P .. 'rank',
 			P .. 'confidence',
 			P .. 'confidenceBand',
