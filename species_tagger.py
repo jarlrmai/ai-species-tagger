@@ -39,6 +39,7 @@ import sys
 import textwrap
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -674,7 +675,18 @@ class Runner:
         self.stop = threading.Event()   # a failure the rest of the run would repeat
         self.lock = threading.Lock()
         self.ok = self.failed = self.reused = self.none = 0
+        self.species: Counter = Counter()   # photos per (common name, scientific name) found
         self.total = 0   # photos in the run, for the status line
+
+    def print_species(self) -> None:
+        """The species found in the run, with how many photos each, most photos first."""
+        if not self.species:
+            return
+        print(f"\nSpecies found: {len(self.species)}, in {sum(self.species.values())} photo(s)")
+        width = len(str(max(self.species.values())))
+        for (common, sci), n in sorted(self.species.items(), key=lambda kv: (-kv[1], kv[0])):
+            name = f"{common} ({sci})" if common and sci else common or sci or "(no name)"
+            print(f"   {n:>{width}}  {name}")
 
     def stopping(self) -> bool:
         return self.stop.is_set() or bool(self.cancel_file and self.cancel_file.exists())
@@ -695,7 +707,10 @@ class Runner:
             write_record(self.result_dir / f"{job['id']}.json", record)
         elif self.args.result_json:
             write_record(self.args.result_json, record)
+        r = record.get("result")
         with self.lock:
+            if record["ok"] and r and r.get("is_wildlife"):
+                self.species[(r.get("common_name") or "", r.get("scientific_name") or "")] += 1
             if record.get("reused"):
                 self.reused += 1
             elif record["ok"]:
@@ -929,6 +944,7 @@ def main() -> int:
     print(f"\nDone: {runner.ok} ok, {runner.failed} failed"
           + (f", {runner.reused} reused from the same burst" if runner.reused else "")
           + (f", {not_run} not started" if not_run else "") + f". Total time {elapsed()[1:-1]}.")
+    runner.print_species()
     return 1 if runner.failed or not_run else 0
 
 
