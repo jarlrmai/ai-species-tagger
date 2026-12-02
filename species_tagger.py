@@ -461,6 +461,23 @@ def heartbeat(label: str, every: float = 10.0):
 
 # ---------------------------------------------------------------- asking a backend
 
+def model_for_backend(backend: str, fallback: str | None, model: str | None) -> str | None:
+    """`model`, or None (the backend's default) when it's meant for the other company's AI. The
+    plugin has one Model field for every backend, so after switching backend it can still hold,
+    say, "sonnet" while Gemini is picked, which Gemini answers with 404 for every photo."""
+    ai = fallback if backend == "bioclip" else backend
+    if not model or not ai:
+        return model
+    is_gemini = model.strip().lower().startswith("gemini")
+    if is_gemini == (ai == "gemini"):
+        return model
+    default = ", then ".join(GEMINI_MODELS) if ai == "gemini" else (
+        "opus" if ai == "claude-cli" else MODEL)
+    print(f"Model {model!r} is for {'Gemini' if is_gemini else 'Claude'}, not the {ai} backend; "
+          f"using the default ({default}) instead.")
+    return None
+
+
 def ask_ai(backend: str, client, crop: Image.Image, crop_path: Path, frame: Image.Image, args,
            context: str, out_file) -> tuple[dict, str]:
     """Identify with one of the AI backends (api, claude-cli, gemini)."""
@@ -902,6 +919,7 @@ def main() -> int:
     # names like "Pūkeko".
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
+    args.model = model_for_backend(args.backend, args.fallback, args.model)
 
     spec = {}
     if args.jobs:
