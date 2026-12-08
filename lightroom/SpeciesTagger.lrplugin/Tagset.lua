@@ -17,6 +17,8 @@ return {
 			P .. 'rank',
 			P .. 'confidence',
 			P .. 'confidenceBand',
+			P .. 'subjectDistance',
+			P .. 'distanceBand',
 			P .. 'notes',
 			P .. 'alternatives',
 			P .. 'location',

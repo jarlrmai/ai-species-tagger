@@ -89,6 +89,17 @@ local function sectionsForTopOfDialog(f, propertyTable)
 			},
 
 			f:row {
+				f:static_text { title = "Sorting:", alignment = 'right', width = share 'labelWidth' },
+				f:checkbox { title = "Write subject distance into State (e.g. \"012.4 m\") so Sort > State sorts by distance",
+					value = bind 'distanceInState' },
+			},
+			f:row {
+				f:static_text { title = "", width = share 'labelWidth' },
+				f:static_text { title = "Overwrites the photo's IPTC State/Province, which then appears in exported metadata.\n"
+					.. "Lightroom can't sort by plugin fields; State is the least-used field it can sort by.", height_in_lines = 2 },
+			},
+
+			f:row {
 				f:static_text { title = "", width = share 'labelWidth' },
 				f:push_button { title = "Reset Python and script paths", action = function() Settings.resetPaths() end },
 				f:static_text { title = "to the copies next to this plugin's folder" },

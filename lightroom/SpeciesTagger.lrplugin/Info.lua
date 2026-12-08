@@ -14,10 +14,12 @@ return {
 	-- Library > Plug-in Extras
 	LrLibraryMenuItems = {
 		{ title = "Tag Species with AI...", file = "TagSpecies.lua", enabledWhen = "photosSelected" },
+		{ title = "Read Subject Distance", file = "ReadDistance.lua", enabledWhen = "photosSelected" },
 	},
 	-- File > Plug-in Extras (works from Develop too)
 	LrExportMenuItems = {
 		{ title = "Tag Species with AI...", file = "TagSpecies.lua", enabledWhen = "photosSelected" },
+		{ title = "Read Subject Distance", file = "ReadDistance.lua", enabledWhen = "photosSelected" },
 	},
 
 	LrMetadataProvider = "MetadataDefinition.lua",

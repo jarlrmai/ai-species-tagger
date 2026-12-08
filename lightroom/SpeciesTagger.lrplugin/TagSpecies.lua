@@ -15,6 +15,7 @@ local LrView = import 'LrView'
 
 local Json = require 'Json'
 local Settings = require 'Settings'
+local SubjectDistance = require 'SubjectDistance'
 
 local logger = LrLogger('SpeciesTagger')
 logger:enable('logfile')   -- %LOCALAPPDATA%\Adobe\Lightroom\Logs\LrClassicLogs\SpeciesTagger.log
@@ -53,7 +54,8 @@ local function photoLocation(photo)
 	local parts = {}
 	for _, key in ipairs { 'location', 'city', 'stateProvince', 'country' } do
 		local v = trim(photo:getFormattedMetadata(key))
-		if v ~= '' then
+		-- State may hold a subject distance for sorting (SubjectDistance.lua), not a place.
+		if v ~= '' and not (key == 'stateProvince' and SubjectDistance.isDistanceState(v)) then
 			parts[#parts + 1] = v
 		end
 	end
@@ -519,6 +521,15 @@ local function flush(catalog, pending, keywords, prefs, stats, outDir)
 		return
 	end
 
+	-- One focus_distance.py run for the batch (no AI call; only the files' metadata is read).
+	local photos = {}
+	for i, item in ipairs(pending) do
+		photos[i] = item.photo
+	end
+	for i, d in ipairs(SubjectDistance.readMany(photos)) do
+		pending[i].distance = d
+	end
+
 	for _, item in ipairs(pending) do
 		local r = item.record.result
 		item.band = confidenceBand(r, prefs)
@@ -576,6 +587,7 @@ local function flush(catalog, pending, keywords, prefs, stats, outDir)
 			set('identifiedFrom', rec.identified_from)   -- nil clears an earlier reused ID
 			set('model', rec.model)
 			set('taggedAt', rec.tagged_at)
+			SubjectDistance.set(photo, item.distance)
 		end
 	end, { timeout = 120 })
 

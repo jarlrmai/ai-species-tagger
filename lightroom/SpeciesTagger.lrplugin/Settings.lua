@@ -60,6 +60,7 @@ function Settings.defaults()
 		reuseBursts = true,         -- frames of one burst reuse the first High-confidence ID
 		burstGap = 2,               -- seconds: frames at most this far apart are one burst
 		burstMaxSpan = 10,          -- seconds: a burst longer than this is split, to re-check
+		distanceInState = false,   -- also write subject distance into IPTC State, so Lightroom can sort by it
 		showConsole = false,        -- open a PowerShell window following the script's output
 		lastLocation = '',
 	}

@@ -167,6 +167,33 @@ For each photo, straight into the catalogue (no XMP sidecars):
   searchable field to 511 bytes, so longer text (usually the notes) is cut to fit and ends in
   "…".
 
+**Subject distance:** Lightroom can't filter or sort by the EXIF subject distance, and plugins
+can't add a sort order. To get as close as possible, the plugin copies it into two fields, both in
+the AI Species panel:
+- **Subject distance (m)**, e.g. "12.4". Lightroom only lets plugin fields hold text, so smart
+  collections can't compare it as a number; use the band for ranges
+- **Distance band** (Under 5 m, 5-10 m, 10-20 m, 20-30 m, 30-50 m, 50 m or more, Infinity), which
+  you can pick in smart collections and click through in the Library Filter's Metadata columns
+
+Tagging fills them. To fill them for other photos (already tagged, or any file type, with no AI
+call), select the photos and choose **Library > Plug-in Extras > Read Subject Distance**.
+
+Canon CR2 and CR3 files have no EXIF subject distance, so Lightroom shows none for them. For
+those, `focus_distance.py` reads the focus distance Canon keeps in its maker notes (the upper end
+of the range the lens reports, the same value DxO PureRAW writes into a DNG's subject distance).
+It reads only the files' metadata, so it's quick. Photos with neither are left blank. The value
+comes from the lens's focus position, so treat it as approximate, especially at long range.
+
+**Sorting by distance:** Lightroom's Sort menu only offers its own fields. If you tick **Write
+subject distance into State** in File > Plug-in Manager, the plugin also writes the distance into
+the photo's IPTC State/Province, zero-padded so it sorts correctly ("005.3 m", "012.4 m", then
+"Infinity"), and **Sort > State** then sorts by distance, in smart collections too. This
+overwrites any real State, and the value goes out with exported metadata unless the export strips
+location info. The tagger knows these values aren't places and doesn't send them to the AI as the
+location. If a photo has no distance, a distance the plugin wrote earlier is cleared, but a real
+State is left alone. It's off by default; after turning it on, run Read Subject Distance on the
+photos.
+
 If you tag a photo again, the previous species keyword and `_check` are replaced. Keywords you
 added yourself are left alone. Results are saved to the catalogue every 10 photos, and each save
 is one Undo step.
